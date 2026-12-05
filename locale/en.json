@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "TreeTalk",
+    "description": "Turns a linear DeepSeek Harness conversation into a tree of summarized bubbles, so you can jump back, keep side questions on their own branch, and export the chosen branches into an Obsidian vault as one structured note. Refining bubbles and drafting notes makes extra model requests with your own configured model; it reads and writes only the Obsidian folder you choose, and sends nothing else anywhere. Turning the plugin off keeps your saved trees."
+  }
+}

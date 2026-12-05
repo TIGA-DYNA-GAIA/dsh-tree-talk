@@ -1,0 +1,74 @@
+{
+  "format": 1,
+  "title": {
+    "en": "TreeTalk plugin index",
+    "zh": "树语插件索引"
+  },
+  "description": {
+    "en": "Plugins that turn linear conversations into browsable thinking structures.",
+    "zh": "把线性对话变成可回看的思考结构的插件。"
+  },
+  "metadata": {
+    "categories": {
+      "knowledge": {
+        "title": {
+          "en": "Knowledge",
+          "zh": "知识管理"
+        }
+      }
+    },
+    "labels": {
+      "obsidian": {
+        "title": {
+          "en": "Obsidian",
+          "zh": "Obsidian"
+        }
+      }
+    },
+    "sortKeys": {
+      "stars": {
+        "title": {
+          "en": "Stars",
+          "zh": "星标"
+        },
+        "order": "desc"
+      }
+    }
+  },
+  "plugins": [
+    {
+      "name": "dsh-tree-talk",
+      "title": {
+        "en": "TreeTalk",
+        "zh": "树语"
+      },
+      "description": {
+        "en": "Tree-shaped thinking paths for conversations, with one-click export to an Obsidian vault.",
+        "zh": "把对话变成思考树，并能一键整理进 Obsidian。"
+      },
+      "icon": "../icon.svg",
+      "author": "TreeTalk contributors",
+      "homepage": "https://github.com/treetalk/dsh-tree-talk",
+      "repository": {
+        "url": "https://github.com/treetalk/dsh-tree-talk"
+      },
+      "metadata": {
+        "category": "knowledge",
+        "keywords": ["tree", "obsidian", "notes", "thinking"],
+        "labels": ["obsidian"]
+      },
+      "versions": [
+        {
+          "version": "0.1.0",
+          "publishTimestamp": 1796428800,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": ">=0.2.2-rc.3"
+          }
+        }
+      ]
+    }
+  ]
+}
