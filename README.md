@@ -19,12 +19,16 @@ TreeTalk 让每个回合长成一个「泡泡」：
 
 | 模块 | 状态 |
 | --- | --- |
-| `lib/tree.js` 双游标树模型（主干 / 焦点 / 旁支 / 追问） | ✅ 完成，17 个用例 |
+| `lib/tree.js` 双游标树模型（主干 / 焦点 / 旁支 / 追问） | ✅ 完成 |
 | `lib/route.js` 归档路由（四轴判定、目录归一化、已有目录复用） | ✅ 完成 |
 | `lib/note.js` frontmatter / 正文骨架 / `obsidian://` 链接 | ✅ 完成 |
-| Host：捕获回合、持久化、Remote 方法 | ⏳ 下一步 |
-| Client：右栏 tab、泡泡列表、泡泡小窗 | ⏳ 下一步 |
+| `lib/store.js` 每会话一份 JSON，原子写、坏文件不覆盖 | ✅ 完成 |
+| Host：订阅 `session/event`，回合落节点并持久化 | ✅ M2 |
+| Host Remote（给客户端读树、改节点、导出） | ⏳ M3 |
+| Client：右栏 tab、泡泡列表、泡泡小窗 | ⏳ M3 |
 | 真分支（`sessions.fork`）、笔记回灌、自动建议 | ⏳ P2 / P3 |
+
+全部用例：`node --test "tests/*.test.mjs"` → **26 通过**。
 
 ## 目录结构
 
