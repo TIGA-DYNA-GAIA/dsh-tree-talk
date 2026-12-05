@@ -5,6 +5,10 @@
   "type": "module",
   "license": "MIT",
   "author": "TreeTalk contributors",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/TIGA-DYNA-GAIA/dsh-tree-talk.git"
+  },
   "keywords": [
     "deepseek-harness",
     "dsh",

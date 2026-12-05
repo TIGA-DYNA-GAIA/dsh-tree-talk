@@ -48,9 +48,9 @@
       },
       "icon": "../icon.svg",
       "author": "TreeTalk contributors",
-      "homepage": "https://github.com/treetalk/dsh-tree-talk",
+      "homepage": "https://github.com/TIGA-DYNA-GAIA/dsh-tree-talk",
       "repository": {
-        "url": "https://github.com/treetalk/dsh-tree-talk"
+        "url": "https://github.com/TIGA-DYNA-GAIA/dsh-tree-talk"
       },
       "metadata": {
         "category": "knowledge",
