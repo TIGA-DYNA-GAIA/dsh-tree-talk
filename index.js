@@ -2,15 +2,19 @@
  * TreeTalk（树语）Host 半。
  *
  * M2：监听会话事件，把每个正常完成的回合落成一个节点，写完立刻原子落盘。
- * 纯逻辑在 lib/tree.js，落盘在 lib/store.js；这里只做接线。
+ * M3：加一条只读 HTTP 路由，供浏览器里的树面板取数据。
+ * 纯逻辑在 lib/tree.js，落盘在 lib/store.js，路由在 lib/api.js。
  */
 
-import { commitTurn } from './lib/tree.js'
-import { textOfMessage } from './lib/tree.js'
+import { commitTurn, textOfMessage } from './lib/tree.js'
 import { readTree, writeTree } from './lib/store.js'
+import { makeApiHandler, API_PREFIX } from './lib/api.js'
+
+/** 硬依赖：没有 webServer 就装不了路由；没有它 Cordis 会等它出现再 mount。 */
+export const inject = ['webServer']
 
 export function apply(ctx) {
-  /** sessionId → 正在挨个执行的写队列，保证同一会话不会被并发写乱 */
+  /** sessionId → 串行写队列，保证同一会话不会被并发写乱 */
   const queues = new Map()
   /** sessionId → Promise<doc>，首次用到时才读盘 */
   const docs = new Map()
@@ -70,4 +74,11 @@ export function apply(ctx) {
       await writeTree(merged)
     })
   })
+
+  // 浏览器只会对同源的 GET 发请求；这条路由只读，不改任何状态。
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'prefix',
+    path: API_PREFIX,
+    handler: makeApiHandler(),
+  }))
 }

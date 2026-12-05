@@ -33,6 +33,11 @@ function fakeCtx() {
     on(name, fn) {
       if (name === 'session/event') handler = fn
     },
+    effect(fn) {
+      const dispose = fn()
+      return typeof dispose === 'function' ? dispose : () => {}
+    },
+    webServer: { register: () => () => {} },
     logger: { warn() {} },
   }
   apply(ctx)

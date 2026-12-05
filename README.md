@@ -24,8 +24,10 @@ TreeTalk 让每个回合长成一个「泡泡」：
 | `lib/note.js` frontmatter / 正文骨架 / `obsidian://` 链接 | ✅ 完成 |
 | `lib/store.js` 每会话一份 JSON，原子写、坏文件不覆盖 | ✅ 完成 |
 | Host：订阅 `session/event`，回合落节点并持久化 | ✅ M2 |
-| Host Remote（给客户端读树、改节点、导出） | ⏳ M3 |
-| Client：右栏 tab、泡泡列表、泡泡小窗 | ⏳ M3 |
+| Host：只读路由 `/tree-talk/api/session/<id>` | ✅ M3 |
+| Client：右栏 tab + 树渲染 + 折叠 + 详情 | ✅ M3 |
+| 泡泡小窗（问 / 答对照 + 回到原文） | ⏳ M4 |
+| 导出管线（路由 → 预览 → 写盘 → `obsidian://`） | ⏳ M5 |
 | 真分支（`sessions.fork`）、笔记回灌、自动建议 | ⏳ P2 / P3 |
 
 全部用例：`node --test "tests/*.test.mjs"` → **26 通过**。
