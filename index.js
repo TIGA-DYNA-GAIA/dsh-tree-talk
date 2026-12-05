@@ -2,16 +2,17 @@
  * TreeTalk（树语）Host 半。
  *
  * M2：监听会话事件，把每个正常完成的回合落成一个节点，写完立刻原子落盘。
- * M3：加一条只读 HTTP 路由，供浏览器里的树面板取数据。
+ * M3：只读 HTTP 路由，供浏览器里的树面板取数据。
+ * M4：会话一出现就把历史回填成树 —— 「打开就能看到」。
  * 纯逻辑在 lib/tree.js，落盘在 lib/store.js，路由在 lib/api.js。
  */
 
-import { commitTurn, textOfMessage } from './lib/tree.js'
+import { commitTurn, humanTextOf, nodesFromEvents } from './lib/tree.js'
 import { readTree, writeTree } from './lib/store.js'
 import { makeApiHandler, API_PREFIX } from './lib/api.js'
 
-/** 硬依赖：没有 webServer 就装不了路由；没有它 Cordis 会等它出现再 mount。 */
-export const inject = ['webServer']
+/** 硬依赖：路由要 webServer，回填要 sessions。 */
+export const inject = ['webServer', 'sessions']
 
 export function apply(ctx) {
   /** sessionId → 串行写队列，保证同一会话不会被并发写乱 */
@@ -34,11 +35,49 @@ export function apply(ctx) {
     queues.set(sessionId, next)
   }
 
+  /**
+   * 把一个已经在跑的会话的历史回合补建成树。
+   * 已经有节点就跳过 —— 只补「空树」，不重算、不覆盖用户改过的标题。
+   */
+  const backfill = (session) => {
+    const events = session?.snapshotEvents?.() ?? []
+    if (!Array.isArray(events) || events.length === 0) return
+    return docFor(session.id).then(async (doc) => {
+      if (doc.nodes.length > 0) return
+      const { tree } = nodesFromEvents(events)
+      if (tree.nodes.length === 0) return
+      const merged = { ...doc, sessionTitle: doc.sessionTitle || '', ...tree }
+      docs.set(session.id, Promise.resolve(merged))
+      await writeTree(merged)
+    })
+  }
+
+  // 插件挂载时，当前已经在内存里的会话先补一遍（比如正在用的这个）
+  try {
+    for (const session of ctx.sessions?.list?.() ?? []) {
+      enqueue(session.id, () => backfill(session))
+    }
+  } catch {
+    // 拿不到会话列表就等 session/created
+  }
+
+  // 新打开 / 恢复的会话一出现就回填，不等用户点开面板
+  ctx.on('session/created', (session) => {
+    enqueue(session.id, () => backfill(session))
+  })
+
   ctx.on('session/event', (session, event) => {
     const sessionId = session.id
 
     if (event.type === 'user/message') {
-      pending.set(sessionId, { userSeq: event.seq, text: textOfMessage(event.data) })
+      const text = humanTextOf(event.data)
+      const existing = pending.get(sessionId)
+      if (existing === undefined) {
+        pending.set(sessionId, { userSeq: event.seq, text })
+      } else if (existing.text === '' && text !== '') {
+        existing.userSeq = event.seq
+        existing.text = text
+      }
       return
     }
 
@@ -57,7 +96,7 @@ export function apply(ctx) {
     const turn = event.data?.turn ?? current.turn
     pending.delete(sessionId)
 
-    if (!completed || current.assistantSeq === undefined || turn === undefined) return
+    if (!completed || current.assistantSeq === undefined || turn === undefined || current.text === '') return
 
     enqueue(sessionId, async () => {
       const doc = await docFor(sessionId)
@@ -79,6 +118,9 @@ export function apply(ctx) {
   ctx.effect(() => ctx.webServer.register({
     kind: 'prefix',
     path: API_PREFIX,
-    handler: makeApiHandler(),
+    handler: makeApiHandler({
+      getSession: (sessionId) => ctx.sessions?.get?.(sessionId),
+      backfill,
+    }),
   }))
 }

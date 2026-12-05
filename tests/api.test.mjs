@@ -67,3 +67,30 @@ test('坏掉的编码 400', async () => {
   await handler({ method: 'GET', url: `${API_PREFIX}/session/%E0%A4%A` }, res)
   assert.equal(res.out.status, 400)
 })
+
+const liveSession = {
+  id: 's9',
+  snapshotEvents: () => [
+    { type: 'user/message', seq: 10, data: { role: 'user', content: [{ type: 'text', text: '问' }] } },
+    { type: 'assistant/message', seq: 11, data: { message: { role: 'assistant', content: [{ type: 'text', text: '答' }] } } },
+  ],
+}
+const withSession = makeApiHandler({ getSession: (id) => (id === 's9' ? liveSession : undefined) })
+
+test('turn 路由返回问与答', async () => {
+  await withHome(async () => {
+    await writeTree({ ...emptyDoc('s9'), nodes: [{ id: 't1', turn: 1, userSeq: 10, assistantSeq: 11, title: '问' }] })
+    const res = fakeResponse()
+    await withSession({ method: 'GET', url: `${API_PREFIX}/turn/s9/1` }, res)
+    assert.equal(res.out.status, 200)
+    const body = JSON.parse(res.out.body)
+    assert.equal(body.question, '问')
+    assert.equal(body.answer, '答')
+  })
+})
+
+test('冷会话的 turn 返回 409', async () => {
+  const res = fakeResponse()
+  await withSession({ method: 'GET', url: `${API_PREFIX}/turn/cold/1` }, res)
+  assert.equal(res.out.status, 409)
+})

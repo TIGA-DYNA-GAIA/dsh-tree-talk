@@ -1,6 +1,22 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { KIND, backToTrunk, commitTurn, depthOf, emptyTree, nodesFromEvents, parentFor, textOfMessage, titleOf } from '../lib/tree.js'
+import { KIND, backToTrunk, commitTurn, depthOf, emptyTree, humanTextOf, nodesFromEvents, parentFor, textOfMessage, titleOf } from '../lib/tree.js'
+
+test('humanTextOf 跳过注入的上下文，取人真正敲的那段', () => {
+  const message = {
+    role: 'user',
+    content: [
+      { type: 'text', text: 'Time sampled while preparing turn 1\nCurrent working directory: D:\\x' },
+      { type: 'text', text: '反激为什么必须先筛功率管？' },
+    ],
+  }
+  assert.equal(humanTextOf(message), '反激为什么必须先筛功率管？')
+  assert.ok(textOfMessage(message).startsWith('Time sampled'))
+
+  const onlyContext = { content: [{ type: 'text', text: 'Time sampled while preparing turn 2, steps 1-3\n<system-reminder>...' }] }
+  assert.equal(humanTextOf(onlyContext), '')
+  assert.equal(humanTextOf({ content: [] }), '')
+})
 
 test('titleOf 去掉 markdown 并截断', () => {
   assert.equal(titleOf('## 反激为什么先筛管子\n后面还有'), '反激为什么先筛管子')

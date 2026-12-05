@@ -78,6 +78,17 @@ window.__ModuleLoader__.load({
       },
       muted: { opacity: 0.6, padding: '10px' },
       err: { color: 'var(--dsw-danger, #c0392b)', padding: '10px' },
+      qaLabel: { fontSize: 11, opacity: 0.55, marginTop: 6 },
+      qaText: {
+        marginTop: 2,
+        padding: '6px 8px',
+        borderRadius: 6,
+        background: 'var(--dsw-fill-subtle, rgba(127,127,127,.10))',
+        maxHeight: 160,
+        overflowY: 'auto',
+        whiteSpace: 'pre-wrap',
+        wordBreak: 'break-word',
+      },
       link: {
         background: 'none',
         border: 'none',
@@ -140,6 +151,8 @@ window.__ModuleLoader__.load({
       const [error, setError] = useState(null)
       const [collapsed, setCollapsed] = useState(() => new Set())
       const [picked, setPicked] = useState(null)
+      const [turn, setTurn] = useState(null)
+      const [turnError, setTurnError] = useState(null)
 
       const load = useCallback(async (alive) => {
         if (!sessionId) return
@@ -183,6 +196,23 @@ window.__ModuleLoader__.load({
         })
       }, [])
 
+      const pick = useCallback(async (node) => {
+        setPicked(node)
+        setTurn(null)
+        setTurnError(null)
+        try {
+          const response = await fetch(`${API}turn/${encodeURIComponent(sessionId)}/${node.turn}`, { credentials: 'same-origin' })
+          if (response.status === 409) {
+            setTurnError('这个会话现在没有加载，打开它之后再看原文')
+            return
+          }
+          if (!response.ok) throw new Error(`HTTP ${response.status}`)
+          setTurn(await response.json())
+        } catch (failure) {
+          setTurnError(String(failure?.message ?? failure))
+        }
+      }, [sessionId])
+
       const refresh = () => {
         setDoc(null)
         setError(null)
@@ -214,7 +244,7 @@ window.__ModuleLoader__.load({
                 active: picked?.id === row.node.id,
                 collapsed,
                 onToggle: toggle,
-                onPick: setPicked,
+                onPick: pick,
               })),
           ),
         picked === null
@@ -222,9 +252,20 @@ window.__ModuleLoader__.load({
           : h(
             'div',
             { style: styles.detail },
-            h('div', { style: { fontWeight: 600, marginBottom: 4 } }, picked.title),
-            h('div', { style: { opacity: 0.65, fontSize: 12 } }, `第 ${picked.turn} 问 · 用户事件 #${picked.userSeq} · 回答事件 #${picked.assistantSeq}`),
-            picked.brief ? h('div', { style: { marginTop: 6 } }, picked.brief) : null,
+            h('div', { style: { fontWeight: 600, marginBottom: 2 } }, picked.title),
+            h('div', { style: { opacity: 0.55, fontSize: 12, marginBottom: 6 } }, `第 ${picked.turn} 问 · 用户事件 #${picked.userSeq} · 回答事件 #${picked.assistantSeq}`),
+            turnError !== null
+              ? h('div', { style: styles.err }, turnError)
+              : turn === null
+                ? h('div', { style: { opacity: 0.6 } }, '读取原文…')
+                : h(
+                  'div',
+                  null,
+                  h('div', { style: styles.qaLabel }, '问'),
+                  h('div', { style: styles.qaText }, turn.question || '（空）'),
+                  h('div', { style: styles.qaLabel }, '答'),
+                  h('div', { style: styles.qaText }, turn.answer || '（空）'),
+                ),
           ),
       )
     }
