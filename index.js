@@ -53,6 +53,7 @@ export function apply(ctx) {
       const merged = { ...doc, sessionTitle: doc.sessionTitle || '', ...tree }
       docs.set(session.id, Promise.resolve(merged))
       await writeTree(merged)
+      refineMissing(session, 2)
     })
   }
 
@@ -92,8 +93,98 @@ export function apply(ctx) {
     })
   })
 
-  ctx.on('session/event', (session, event) => {
-    const sessionId = session.id
+  /** 正在被模型总结的节点，避免同一个节点并发烧两次 */
+  const refining = new Set()
+  /** llm 服务要等它挂载，别在 apply 时刻硬取 */
+  let llmRef = null
+  ctx.inject(['llm'], (injected) => {
+    llmRef = injected.get('llm')
+    return () => { llmRef = null }
+  })
+
+  const cleanSummary = (text) => {
+    const first = String(text ?? '')
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter((line) => line !== '')[0] ?? ''
+    const bare = first.replace(/^["'“”「」\s]+/, '').replace(/["'“”「」\s]+$/, '').replace(/^[：:、,，。]\s*/, '')
+    return bare.length > 24 ? `${bare.slice(0, 24)}…` : bare
+  }
+
+  /** 用当前会话的模型把这轮问答压成一句短结论；失败要说清原因，方便排查。 */
+  const summarize = async (session, question, answer) => {
+    if (llmRef === null || typeof llmRef.stream !== 'function') return { summary: '', error: 'no-llm' }
+    const route = session?.requestHeader?.()?.config
+    if (route === undefined || route === null || typeof route.provider !== 'string') return { summary: '', error: 'no-route' }
+    const prompt = [
+      '把这轮问答压成一句不超过 18 个汉字的中文结论，只输出结论本身。',
+      '不要引号、不要“回答/结论：”前缀、不要句号开头。',
+      '',
+      `问：${question}`,
+      `答：${String(answer ?? '').slice(0, 1500)}`,
+    ].join('\n')
+    let out = ''
+    try {
+      for await (const chunk of llmRef.stream({
+        provider: route.provider,
+        model: route.model,
+        maxTokens: 512,
+        messages: [{ role: 'user', content: [{ type: 'text', text: prompt }] }],
+      })) {
+        if (chunk?.type === 'text-delta') out += chunk.text
+        else if (chunk?.type === 'finish') break
+      }
+    } catch (error) {
+      return { summary: '', error: `llm-failed:${String(error?.message ?? error).slice(0, 80)}` }
+    }
+    const summary = cleanSummary(out)
+    return { summary, error: summary === '' ? `empty-output(${out.length})` : '' }
+  }
+
+  const refineNode = (session, nodeId, question, answer) => {
+    const key = `${session.id}:${nodeId}`
+    if (refining.has(key)) return
+    refining.add(key)
+    const finish = (result) => enqueue(session.id, async () => {
+      const doc = await docFor(session.id)
+      const nodes = doc.nodes.map((node) => (node.id === nodeId
+        ? { ...node, aiSummary: result.summary, aiError: result.error, aiTried: true }
+        : node))
+      const merged = { ...doc, nodes }
+      docs.set(session.id, Promise.resolve(merged))
+      await writeTree(merged)
+    })
+    summarize(session, question, answer)
+      .then((result) => finish(result), (error) => finish({ summary: '', error: String(error?.message ?? error).slice(0, 80) }))
+      .catch(() => {})
+      .finally(() => refining.delete(key))
+  }
+
+  /** 补一批还没总结过的节点（每轮最多 limit 个，别一口气烧完）。 */
+  const refineMissing = (session, limit = 2) => {
+    const events = session?.snapshotEvents?.() ?? []
+    const answerFor = (seq) => {
+      const event = events.find((item) => item.seq === seq)
+      return event === undefined ? '' : textOfMessage(event.data?.message)
+    }
+    const needsWork = (node) => node.aiTried !== true
+      // 旧版本只写了 aiTried、没写原因也没结果：重试一次把原因记下来
+      || (node.aiSummary === '' && node.aiError === undefined)
+    docFor(session.id).then((doc) => {
+      for (const node of doc.nodes.filter(needsWork).slice(0, limit)) {
+        refineNode(session, node.id, node.title, answerFor(node.assistantSeq))
+      }
+    }).catch(() => {})
+  }
+
+  // 挂载后先给内存里的会话补一轮总结
+  try {
+    for (const session of ctx.sessions?.list?.() ?? []) refineMissing(session, 2)
+  } catch {
+    // 拿不到会话列表就算了
+  }
+
+  ctx.on('session/event', (session, event) => {    const sessionId = session.id
 
     if (event.type === 'user/message') {
       const text = humanTextOf(event.data)
@@ -143,6 +234,7 @@ export function apply(ctx) {
       const merged = { ...doc, ...tree, pendingSide: null, focus: tree.trunkCursor }
       docs.set(sessionId, Promise.resolve(merged))
       await writeTree(merged)
+      refineNode(session, `t${turn}`, current.text, current.answer)
     })
   })
 
@@ -154,6 +246,7 @@ export function apply(ctx) {
       getSession: (sessionId) => ctx.sessions?.get?.(sessionId),
       backfill,
       setSide,
+      refine: (session) => refineMissing(session, 2),
     }),
   }))
 }

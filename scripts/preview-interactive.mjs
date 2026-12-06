@@ -5,11 +5,13 @@
 import fs from 'node:fs'
 import path from 'node:path'
 
-const [, , sessionFile, outFile] = process.argv
+const [, , sessionFile, outFile, widthArg, heightArg] = process.argv
 if (!sessionFile || !outFile) {
-  console.error('用法: node scripts/preview-interactive.mjs <session.json> <out.html>')
+  console.error('用法: node scripts/preview-interactive.mjs <session.json> <out.html> [width] [height]')
   process.exit(1)
 }
+const frameWidth = Number(widthArg ?? 380)
+const frameHeight = Number(heightArg ?? 700)
 
 const here = path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1'))
 const root = path.resolve(here, '..')
@@ -36,7 +38,7 @@ const html = `<!doctype html>
   html, body { margin: 0; height: 100%; }
   body { background: #ffffff; color: #1b1b20; font: 13px/1.5 "Segoe UI", "Microsoft YaHei", sans-serif;
          display: flex; justify-content: center; padding: 24px; box-sizing: border-box; }
-  .frame { width: 380px; height: 700px; background: #fbfbfd; border: 1px solid #e3e3ea; border-radius: 14px;
+  .frame { width: ${frameWidth}px; height: ${frameHeight}px; background: #fbfbfd; border: 1px solid #e3e3ea; border-radius: 14px;
            overflow: hidden; box-shadow: 0 18px 50px rgba(0,0,0,.12); }
   .frame > div { height: 100%; }
 </style></head>

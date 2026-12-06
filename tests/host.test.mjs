@@ -48,7 +48,7 @@ function postReq(url, body) {
   return req
 }
 
-function fakeCtx() {
+function fakeCtx(options = {}) {
   const handlers = new Map()
   const live = new Map()
   const ctx = {
@@ -58,6 +58,12 @@ function fakeCtx() {
     effect(fn) {
       const dispose = fn()
       return typeof dispose === 'function' ? dispose : () => {}
+    },
+    inject(_deps, callback) {
+      return callback({ get: (name) => (name === 'llm' ? options.llm : undefined) })
+    },
+    get(name) {
+      return name === 'llm' ? options.llm : undefined
     },
     webServer: {
       register(definition) {

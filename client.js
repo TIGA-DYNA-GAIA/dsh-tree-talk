@@ -15,11 +15,10 @@ window.__ModuleLoader__.load({
     const TAB_KIND = 'tree-talk'
     const TAB_ID = 'dsh-tree-talk'
 
-    const NODE_W = 206
+    const NODE_W = 196
     const NODE_H = 48
-    const GAP_Y = 10
-    const INDENT = 42
-    const ANCHOR = 17
+    const GAP_X = 30
+    const GAP_Y = 34
 
     let openTreeTab = () => {}
 
@@ -45,7 +44,14 @@ window.__ModuleLoader__.load({
         fontSize: 12,
         lineHeight: 1,
       },
-      canvas: { flex: '1 1 auto', overflow: 'auto', padding: '4px 10px 16px 6px', minHeight: 0 },
+      canvas: {
+        flex: '1 1 auto',
+        overflow: 'auto',
+        padding: '8px 10px 20px 10px',
+        minHeight: 0,
+        backgroundImage: 'radial-gradient(circle, rgba(127,127,127,.22) 1px, transparent 1px)',
+        backgroundSize: '16px 16px',
+      },
       sideBar: {
         display: 'flex',
         alignItems: 'center',
@@ -81,26 +87,27 @@ window.__ModuleLoader__.load({
       inner: { position: 'relative' },
       edge: {
         fill: 'none',
-        stroke: 'var(--dsw-alias-brand-primary, #7c8cf8)',
-        strokeWidth: 2,
+        stroke: 'var(--dsw-alias-border-l2, #c9c9d2)',
+        strokeWidth: 1.4,
         strokeLinecap: 'round',
-        opacity: 0.5,
+        opacity: 0.9,
       },
-      edgeSide: { stroke: 'var(--dsw-alias-state-warn-primary, #d9a441)', strokeDasharray: '4 4', opacity: 0.65 },
+      edgeSide: { stroke: 'var(--dsw-alias-state-warn-primary, #d9a441)', strokeWidth: 1.6, strokeDasharray: '4 4', opacity: 0.9 },
       node: {
         position: 'absolute',
         display: 'flex',
         alignItems: 'center',
-        gap: 6,
+        gap: 7,
         width: NODE_W,
         height: NODE_H,
-        padding: '0 8px 0 7px',
-        borderRadius: 17,
+        padding: '0 9px 0 8px',
+        borderRadius: 10,
         boxSizing: 'border-box',
         cursor: 'pointer',
-        background: 'var(--dsw-alias-bg-layer-1, rgba(127,127,127,.09))',
+        background: 'var(--dsw-alias-bg-layer-1, #ffffff)',
         border: '1px solid var(--dsw-alias-border-l1, rgba(127,127,127,.25))',
-        transition: 'border-color .12s ease, background .12s ease',
+        boxShadow: '0 1px 2px rgba(0,0,0,.05)',
+        transition: 'border-color .12s ease, background .12s ease, box-shadow .12s ease',
       },
       nodeActive: {
         borderColor: 'var(--dsw-alias-brand-primary, #7c8cf8)',
@@ -194,8 +201,8 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * 竖向「树根」布局：一条主干往下爬，旁支往右让一格再继续爬。
-     * 窄面板友好 —— 不需要横向滚动就能读完一条链。
+     * 自上而下的思维导图布局：根在最上，子节点往下展开；
+     * 叶子横向排开，父节点落在子节点中间。一条直链就是一根竖线，不占宽度。
      */
     function layoutTree(doc, collapsed) {
       const nodes = Array.isArray(doc?.nodes) ? doc.nodes : []
@@ -206,42 +213,45 @@ window.__ModuleLoader__.load({
         byParent.get(key).push(node)
       }
 
-      const order = []
-      let maxCol = 0
-      const walk = (node, col) => {
-        order.push({ node, col })
-        maxCol = Math.max(maxCol, col)
-        if (collapsed.has(node.id)) return
-        for (const child of byParent.get(node.id) ?? []) {
-          walk(child, child.kind === 'side' || child.kind === 'follow-up' ? col + 1 : col)
-        }
-      }
-      for (const root of byParent.get('__root__') ?? []) walk(root, 0)
+      const placed = []
+      let cursorX = 0
+      let maxDepth = 0
 
-      const placed = order.map((item, index) => ({
-        ...item,
-        x: item.col * INDENT,
-        y: index * (NODE_H + GAP_Y),
-        childCount: (byParent.get(item.node.id) ?? []).length,
-      }))
+      const visit = (node, depth) => {
+        const children = collapsed.has(node.id) ? [] : byParent.get(node.id) ?? []
+        let x
+        if (children.length === 0) {
+          x = cursorX
+          cursorX += NODE_W + GAP_X
+        } else {
+          const xs = children.map((child) => visit(child, depth + 1))
+          x = (xs[0] + xs[xs.length - 1]) / 2
+        }
+        maxDepth = Math.max(maxDepth, depth)
+        placed.push({
+          node,
+          depth,
+          x,
+          y: depth * (NODE_H + GAP_Y),
+          childCount: children.length,
+        })
+        return x
+      }
+
+      for (const root of byParent.get('__root__') ?? []) visit(root, 0)
 
       const index = new Map(placed.map((item) => [item.node.id, item]))
       const edges = []
-      let bowIndex = 0
       for (const item of placed) {
         const parentId = item.node.parentId
         const parent = parentId === null || parentId === undefined ? undefined : index.get(parentId)
         if (parent === undefined) continue
-        const isSide = item.node.kind === 'side' || item.node.kind === 'follow-up'
-        // 主干之间左右交替鼓一点，看起来像藤蔓而不是直尺
-        const bow = isSide ? 10 : (bowIndex++ % 2 === 0 ? 14 : -14)
         edges.push({
           key: `${parent.node.id}->${item.node.id}`,
-          side: isSide,
-          bow,
-          x1: parent.x + ANCHOR,
+          side: item.node.kind === 'side' || item.node.kind === 'follow-up',
+          x1: parent.x + NODE_W / 2,
           y1: parent.y + NODE_H,
-          x2: item.x + ANCHOR,
+          x2: item.x + NODE_W / 2,
           y2: item.y,
         })
       }
@@ -249,16 +259,14 @@ window.__ModuleLoader__.load({
       return {
         placed,
         edges,
-        width: maxCol * INDENT + NODE_W + 4,
-        height: Math.max(placed.length, 1) * (NODE_H + GAP_Y) + 4,
+        width: Math.max(cursorX - GAP_X, NODE_W) + 8,
+        height: (maxDepth + 1) * (NODE_H + GAP_Y) + 8,
       }
     }
 
     const edgePath = (edge) => {
-      const gap = Math.max(0, edge.y2 - edge.y1)
-      const bend = Math.min(28, Math.max(6, gap / 2))
-      const bow = edge.bow ?? 0
-      return `M ${edge.x1} ${edge.y1} C ${edge.x1 + bow} ${edge.y1 + bend}, ${edge.x2 + bow} ${edge.y2 - bend}, ${edge.x2} ${edge.y2}`
+      const dy = Math.max(12, (edge.y2 - edge.y1) / 2)
+      return `M ${edge.x1} ${edge.y1} C ${edge.x1} ${edge.y1 + dy}, ${edge.x2} ${edge.y2 - dy}, ${edge.x2} ${edge.y2}`
     }
 
     function TreePanel(props) {
@@ -274,6 +282,7 @@ window.__ModuleLoader__.load({
       const [hoverTurn, setHoverTurn] = useState(null)
       const [hoverClosing, setHoverClosing] = useState(false)
       const [cardIn, setCardIn] = useState(false)
+      const [scale, setScale] = useState(1)
       const hoverTimer = useRef(null)
       const closeTimer = useRef(null)
       const hoverCache = useRef(new Map())
@@ -312,15 +321,19 @@ window.__ModuleLoader__.load({
 
       const graph = useMemo(() => layoutTree(doc, collapsed), [doc, collapsed])
 
-      // 第一次画出来时滚到最新那颗
+      // 1:1 画布：思维导图靠滚动查看，不缩放文字
+      useLayoutEffect(() => {
+        setScale(1)
+      }, [graph])
+
       useLayoutEffect(() => {
         const newest = graph.placed[graph.placed.length - 1]
         const box = scrollRef.current
         if (newest === undefined || box === null) return
         if (lastNodeRef.current === newest.node.id) return
         lastNodeRef.current = newest.node.id
-        box.scrollTop = Math.max(0, newest.y - box.clientHeight + NODE_H + 40)
-        box.scrollLeft = 0
+        box.scrollTop = Math.max(0, newest.y - box.clientHeight / 2)
+        box.scrollLeft = Math.max(0, newest.x + NODE_W / 2 - box.clientWidth / 2)
       }, [graph])
 
       const toggle = useCallback((id) => {
@@ -333,6 +346,9 @@ window.__ModuleLoader__.load({
       }, [])
 
       const pick = useCallback(async (node) => {
+        if (hoverTimer.current !== null) { clearTimeout(hoverTimer.current); hoverTimer.current = null }
+        setHoverId(null)
+        setHoverTurn(null)
         setSelected(node.id)
         setTurn(null)
         setTurnError(null)
@@ -468,7 +484,10 @@ window.__ModuleLoader__.load({
               { style: styles.canvas, ref: scrollRef },
               h(
                 'div',
-                { style: { ...styles.inner, width: graph.width, height: graph.height } },
+                { style: { position: 'relative', width: graph.width * scale, height: graph.height * scale } },
+                h(
+                  'div',
+                  { style: { ...styles.inner, width: graph.width, height: graph.height, transform: `scale(${scale})`, transformOrigin: 'top left' } },
                 h(
                   'svg',
                   { width: graph.width, height: graph.height, style: { position: 'absolute', left: 0, top: 0, pointerEvents: 'none' } },
@@ -490,8 +509,9 @@ window.__ModuleLoader__.load({
                       ...(selected === item.node.id ? styles.nodeActive : {}),
                       ...(hoverId === item.node.id ? styles.nodeHover : {}),
                     },
-                    title: item.node.title,
-                    onClick: () => pick(item.node),
+                    title: `${item.node.title}\n（双击看原文）`,
+                    onClick: () => setSelected(item.node.id),
+                    onDoubleClick: () => pick(item.node),
                     onMouseEnter: () => openHover(item.node),
                     onMouseLeave: closeHover,
                   },
@@ -500,7 +520,7 @@ window.__ModuleLoader__.load({
                     'span',
                     { style: styles.lines },
                     h('span', { style: styles.question }, shortOf(item.node.title, 16)),
-                    h('span', { style: styles.answer }, shortOf(item.node.summary || '…', 16)),
+                    h('span', { style: styles.answer }, shortOf(item.node.aiSummary || item.node.summary || '…', 16)),
                   ),
                   item.childCount > 0
                     ? h('span', {
@@ -525,6 +545,7 @@ window.__ModuleLoader__.load({
                     h('div', { className: 'tt-hover-q' }, hoverNode.title),
                     h('div', { className: 'tt-hover-a' }, hoverTurn === null ? '读取原文…' : (hoverTurn.answer || '（空）')),
                   ),
+                ),
               ),
             ),
         selectedNode === null
