@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { buildNote, planExport, toTreeRows } from '../lib/export.js'
+import { buildNote, planExport, toTreeRows, selectSubtree, assembleNote } from '../lib/export.js'
 
 const nodes = [
   { id: 't1', parentId: null, turn: 1, kind: 'main', title: '问一', summary: '答一。' },
@@ -50,4 +50,41 @@ test('planExport 目录不存在时标记新建', () => {
   const plan = planExport({ items: nodes, dirs: [], axis: 'topic', category: '电磁兼容' })
   assert.equal(plan.decision.isNew, true)
   assert.equal(plan.decision.dir, '日常学习有感/杂乱但是很有趣的知识？/电磁兼容')
+})
+
+test('selectSubtree：选中的泡泡连同它的后代一起导出', () => {
+  assert.deepEqual(selectSubtree(nodes, ['t2']).map((node) => node.id), ['t2', 's1'])
+  assert.deepEqual(selectSubtree(nodes, ['s1']).map((node) => node.id), ['s1'])
+  assert.equal(selectSubtree(nodes, []).length, 3, '不选就是整棵树')
+})
+
+test('只导出一棵子树时，被选中的节点自己就是根', () => {
+  const rows = toTreeRows(selectSubtree(nodes, ['t2']))
+  assert.equal(rows.length, 1)
+  assert.equal(rows[0].title, '答二。')
+  assert.equal(rows[0].children[0].title, '旁支答。')
+})
+
+test('文件名里已经带 .md 时不再叠一层', async () => {
+  const { cleanFileName } = await import('../lib/note.js')
+  assert.equal(cleanFileName('提示词已更新：TreeTalk 插件开发提示词.md'), '提示词已更新：TreeTalk 插件开发提示词.md')
+})
+
+test('assembleNote 把分类、标题、树都写进笔记', () => {
+  const markdown = assembleNote({
+    nodes,
+    qas: [],
+    title: '反激调试笔记',
+    category: '电源设计',
+    tags: ['TreeTalk'],
+    summary: '共 3 个泡泡。',
+    source: 'DSH 会话 s1',
+    path: '日常学习有感/杂乱但是很有趣的知识？/电源设计',
+    date: '2026-12-06',
+  })
+  assert.match(markdown, /^---\n分类: 电源设计/)
+  assert.match(markdown, /# 反激调试笔记/)
+  assert.match(markdown, /- \*\*答一。\*\*/)
+  assert.match(markdown, /  - \*\*答二。\*\*/)
+  assert.match(markdown, /创建日期: 2026-12-06/)
 })

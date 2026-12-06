@@ -121,6 +121,27 @@ window.__ModuleLoader__.load({
         overflow: 'auto',
         fontFamily: 'inherit',
       },
+      exportPanel: {
+        margin: '0 10px 8px',
+        padding: '8px 10px',
+        border: '1px solid var(--dsw-alias-border-l2, #c9c9d2)',
+        borderRadius: 10,
+        background: 'var(--dsw-alias-bg-layer-1, #fff)',
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 6,
+      },
+      exportInput: {
+        flex: '1 1 120px',
+        minWidth: 0,
+        border: '1px solid var(--dsw-alias-border-l1, #e3e3ea)',
+        borderRadius: 6,
+        background: 'transparent',
+        color: 'inherit',
+        font: 'inherit',
+        fontSize: 11.5,
+        padding: '3px 6px',
+      },
       inner: { position: 'relative' },
       edge: {
         fill: 'none',
@@ -827,6 +848,71 @@ window.__ModuleLoader__.load({
         setCollapsed((prev) => (prev.size > 0 ? new Set() : new Set(parentIds)))
       }, [parentIds])
 
+      /** 导出到 Obsidian 的面板状态。 */
+      const [exporter, setExporter] = useState(null)
+
+      /** 导出：默认导出「选中的泡泡 + 它们的后代」，没选就是整棵树。 */
+      const runExport = useCallback(async (options) => {
+        const scopeIds = Array.isArray(options.nodeIds) && options.nodeIds.length > 0
+          ? options.nodeIds
+          : (picked.size > 0 ? [...picked] : (selected === null ? [] : [selected]))
+        const response = await fetch(`${API_ROOT}/export`, {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            sessionId,
+            nodeIds: scopeIds,
+            axis: options.axis ?? 'topic',
+            category: options.category ?? '',
+            project: options.project ?? '',
+            title: options.title ?? '',
+            dryRun: options.dryRun !== false,
+          }),
+        })
+        const data = await response.json().catch(() => ({}))
+        if (!response.ok) throw new Error(data?.message ?? data?.error ?? `HTTP ${response.status}`)
+        return data
+      }, [picked, selected, sessionId])
+
+      const openExporter = useCallback(async () => {
+        try {
+          const meta = await (await fetch(`${API_ROOT}/export/meta`, { credentials: 'same-origin' })).json()
+          const category = (meta.topics ?? [])[0] ?? ''
+          const preview = await runExport({ axis: 'topic', category, dryRun: true })
+          setExporter({ meta, axis: 'topic', category, title: preview.title ?? '', preview, error: null })
+        } catch (failure) {
+          setNotice(`导出没跑通：${String(failure?.message ?? failure)}`)
+        }
+      }, [runExport])
+
+      const applyExporter = useCallback(async (next) => {
+        const merged = { ...(exporter ?? {}), ...next }
+        setExporter({ ...merged, error: null })
+        try {
+          const preview = await runExport({
+            axis: merged.axis,
+            category: merged.category,
+            title: merged.title,
+            dryRun: true,
+          })
+          setExporter((prev) => (prev === null ? prev : { ...prev, preview, title: preview.title ?? prev.title }))
+        } catch (failure) {
+          setExporter((prev) => (prev === null ? prev : { ...prev, error: String(failure?.message ?? failure) }))
+        }
+      }, [exporter, runExport])
+
+      const commitExport = useCallback(async () => {
+        if (exporter === null) return
+        try {
+          const result = await runExport({ axis: exporter.axis, category: exporter.category, title: exporter.title, dryRun: false })
+          setExporter({ ...exporter, preview: result, error: null })
+          setNotice(`已写进库：${result.relPath}`)
+        } catch (failure) {
+          setExporter((prev) => (prev === null ? prev : { ...prev, error: String(failure?.message ?? failure) }))
+        }
+      }, [exporter, runExport])
+
       const selectedNode = selected === null ? null : (doc?.nodes ?? []).find((node) => node.id === selected) ?? null
       const hoverNode = hoverId === null ? null : (doc?.nodes ?? []).find((node) => node.id === hoverId) ?? null
       const pending = doc?.pendingSide ?? null
@@ -950,6 +1036,7 @@ window.__ModuleLoader__.load({
             title: collapsed.size > 0 ? '全部展开' : '全部收起（只留主干）',
           }, collapsed.size > 0 ? '⤢ 展开' : '⤡ 收起'),
           h('button', { style: styles.iconBtn, onClick: relayout, title: '清空手动位置，回到自动布局' }, '⟲ 整理'),
+          h('button', { style: styles.iconBtn, onClick: openExporter, title: '把选中的泡泡整理成一篇笔记写进 Obsidian 库' }, '⤓ 导出'),
           h('button', { style: styles.iconBtn, onClick: () => { setDoc(null); setError(null); load(() => true) }, title: '刷新' }, '⟳'),
         ),
         pending === null
@@ -967,6 +1054,36 @@ window.__ModuleLoader__.load({
             { style: styles.notice },
             notice,
             h('button', { style: styles.iconBtn, onClick: () => setNotice(null), title: '关掉' }, '×'),
+          ),
+        exporter === null
+          ? null
+          : h(
+            'div',
+            { style: styles.exportPanel },
+            h('div', { style: styles.previewHead },
+              `导出到库：${exporter.meta.root}${exporter.meta.exists === false ? '（这个库不存在）' : ''}`),
+            h('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' } },
+              h('input', {
+                value: exporter.title,
+                placeholder: '笔记标题',
+                style: styles.exportInput,
+                onChange: (event) => setExporter({ ...exporter, title: event.target.value }),
+                onBlur: () => applyExporter({ title: exporter.title }),
+              }),
+              h('select', {
+                value: exporter.category,
+                style: styles.exportInput,
+                onChange: (event) => applyExporter({ category: event.target.value }),
+              }, (exporter.meta.topics ?? []).map((name) => h('option', { key: name, value: name }, name))),
+              h('button', { style: styles.continueBtn, onClick: commitExport }, '写进库'),
+              h('button', { style: styles.continueBtn, onClick: () => setExporter(null) }, '关掉'),
+            ),
+            h('div', { style: styles.previewHead },
+              exporter.preview === null
+                ? '正在准备预览…'
+                : `目标：${exporter.preview.target?.dir ?? '?'}${exporter.preview.target?.isNew === true ? '（新目录）' : ''} · ${exporter.preview.nodeCount} 个泡泡`),
+            exporter.preview === null ? null : h('pre', { style: styles.previewBody }, exporter.preview.markdown),
+            exporter.error === null ? null : h('div', { style: styles.staleNote }, exporter.error),
           ),
         error !== null
           ? errorRow(error, () => load(() => true))

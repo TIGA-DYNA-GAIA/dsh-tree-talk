@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp } from 'node:fs/promises'
+import { mkdtemp, mkdir } from 'node:fs/promises'
+import { existsSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { API_PREFIX, makeApiHandler } from '../lib/api.js'
@@ -120,6 +121,57 @@ test('POST /layout 传空表就是「整理」：位置全清掉', async () => {
     const read = fakeResponse()
     await handler({ method: 'GET', url: `${API_PREFIX}/session/s-reset` }, read)
     assert.deepEqual(JSON.parse(read.out.body).positions, {})
+  })
+})
+
+test('POST /export：dryRun 只出预览，dryRun:false 才落盘', async () => {
+  await withHome(async (home) => {
+    const vault = join(home, 'vault')
+    await mkdir(join(vault, '日常学习有感', '杂乱但是很有趣的知识？', '电源设计'), { recursive: true })
+    const previousVault = process.env.TREE_TALK_VAULT
+    process.env.TREE_TALK_VAULT = vault
+    try {
+      await writeTree({
+        ...emptyDoc('s-exp'),
+        nodes: [
+          { id: 't1', parentId: null, title: '根问题', summary: '根结论', brief: '' },
+          { id: 't2', parentId: 't1', title: '第二问', summary: '第二结论', brief: '' },
+        ],
+      })
+
+      const preview = fakeResponse()
+      await handler(streamRequest(`${API_PREFIX}/export`, {
+        sessionId: 's-exp',
+        nodeIds: ['t2'],
+        axis: 'topic',
+        category: '电源设计',
+        dryRun: true,
+      }), preview)
+      assert.equal(preview.out.status, 200)
+      const draft = JSON.parse(preview.out.body)
+      assert.equal(draft.written, false)
+      assert.match(draft.markdown, /第二结论/)
+      assert.equal(existsSync(join(vault, ...draft.relPath.split('/'))), false, '预览不该落盘')
+
+      const write = fakeResponse()
+      await handler(streamRequest(`${API_PREFIX}/export`, {
+        sessionId: 's-exp',
+        nodeIds: ['t2'],
+        axis: 'topic',
+        category: '电源设计',
+        title: '测试笔记',
+        dryRun: false,
+      }), write)
+      assert.equal(write.out.status, 200)
+      const done = JSON.parse(write.out.body)
+      assert.equal(done.written, true)
+      const file = join(vault, ...done.relPath.split('/'))
+      assert.equal(existsSync(file), true, '写盘后文件应该存在')
+      assert.match(readFileSync(file, 'utf8'), /# 测试笔记/)
+    } finally {
+      if (previousVault === undefined) delete process.env.TREE_TALK_VAULT
+      else process.env.TREE_TALK_VAULT = previousVault
+    }
   })
 })
 
