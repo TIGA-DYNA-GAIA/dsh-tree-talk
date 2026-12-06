@@ -522,6 +522,8 @@ window.__ModuleLoader__.load({
       /** 发送前预览：ThoughtDAG 的「先看清模型会读到什么，再发」。 */
       const [preview, setPreview] = useState(null)
       const dragRef = useRef(null)
+      /** 平移画布时的起点（scroll 偏移 + 指针位置）。 */
+      const panRef = useRef(null)
       const [hoverId, setHoverId] = useState(null)
       const [hoverTurn, setHoverTurn] = useState(null)
       const [hoverClosing, setHoverClosing] = useState(false)
@@ -779,6 +781,52 @@ window.__ModuleLoader__.load({
 
       const onNodePointerDown = (event, item) => beginDrag(event, 'node', item.node.id, item.x, item.y)
 
+      /** 空白处拖动 = 平移整张图（直接改 scroll，不改任何数据）。 */
+      const onCanvasPointerDown = (event) => {
+        if (event.button !== 0) return
+        if (event.target !== event.currentTarget) return
+        const element = scrollRef.current
+        if (element === null) return
+        panRef.current = { px: event.clientX, py: event.clientY, sx: element.scrollLeft, sy: element.scrollTop }
+        event.currentTarget.setPointerCapture?.(event.pointerId)
+      }
+
+      const onCanvasPointerMove = (event) => {
+        const pan = panRef.current
+        const element = scrollRef.current
+        if (pan === null || element === null) return
+        element.scrollLeft = pan.sx - (event.clientX - pan.px)
+        element.scrollTop = pan.sy - (event.clientY - pan.py)
+      }
+
+      const onCanvasPointerUp = () => { panRef.current = null }
+
+      /** 整理：清掉所有手动位置，回到自动布局。 */
+      const relayout = useCallback(() => {
+        setDragPos({})
+        setDoc((prev) => (prev === null ? prev : { ...prev, positions: {} }))
+        fetch(`${API_ROOT}/layout`, {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ sessionId, positions: {} }),
+        }).catch(() => {})
+        setNotice('位置已清空，回到自动布局')
+      }, [sessionId])
+
+      /** 全部展开 / 全部收起：有子节点的才收起。 */
+      const parentIds = useMemo(() => {
+        const out = new Set()
+        for (const node of doc?.nodes ?? []) {
+          if (node.parentId !== null && node.parentId !== undefined) out.add(node.parentId)
+        }
+        return out
+      }, [doc])
+
+      const toggleAll = useCallback(() => {
+        setCollapsed((prev) => (prev.size > 0 ? new Set() : new Set(parentIds)))
+      }, [parentIds])
+
       const selectedNode = selected === null ? null : (doc?.nodes ?? []).find((node) => node.id === selected) ?? null
       const hoverNode = hoverId === null ? null : (doc?.nodes ?? []).find((node) => node.id === hoverId) ?? null
       const pending = doc?.pendingSide ?? null
@@ -896,6 +944,12 @@ window.__ModuleLoader__.load({
           }, `${Math.round(scale * 100)}%`),
           h('button', { style: styles.iconBtn, onClick: addNote, title: '在画布上贴一张便签' }, '＋便签'),
           h('button', { style: styles.iconBtn, onClick: groupPicked, title: '把选中的泡泡圈成一组（Shift 点选多个）' }, '▦ 成组'),
+          h('button', {
+            style: styles.iconBtn,
+            onClick: toggleAll,
+            title: collapsed.size > 0 ? '全部展开' : '全部收起（只留主干）',
+          }, collapsed.size > 0 ? '⤢ 展开' : '⤡ 收起'),
+          h('button', { style: styles.iconBtn, onClick: relayout, title: '清空手动位置，回到自动布局' }, '⟲ 整理'),
           h('button', { style: styles.iconBtn, onClick: () => { setDoc(null); setError(null); load(() => true) }, title: '刷新' }, '⟳'),
         ),
         pending === null
@@ -927,7 +981,21 @@ window.__ModuleLoader__.load({
                 { style: { position: 'relative', width: graph.width * scale, height: graph.height * scale } },
                 h(
                   'div',
-                  { style: { ...styles.inner, width: graph.width, height: graph.height, transform: `scale(${scale})`, transformOrigin: 'top left' } },
+                  {
+                    style: {
+                      ...styles.inner,
+                      width: graph.width,
+                      height: graph.height,
+                      transform: `scale(${scale})`,
+                      transformOrigin: 'top left',
+                      cursor: 'grab',
+                      touchAction: 'none',
+                    },
+                    onPointerDown: onCanvasPointerDown,
+                    onPointerMove: onCanvasPointerMove,
+                    onPointerUp: onCanvasPointerUp,
+                    onPointerCancel: onCanvasPointerUp,
+                  },
                 groups.map((group) => h('div', {
                   key: group.id,
                   style: { ...styles.group, left: group.x, top: group.y, width: group.w, height: group.h },

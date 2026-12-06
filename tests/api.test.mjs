@@ -111,6 +111,18 @@ test('POST /edges 保存连线状态；不认识的形态一律 400', async () =
   })
 })
 
+test('POST /layout 传空表就是「整理」：位置全清掉', async () => {
+  await withHome(async () => {
+    await writeTree({ ...emptyDoc('s-reset'), positions: { t1: { x: 8, y: 8 } } })
+    const res = fakeResponse()
+    await handler(streamRequest(`${API_PREFIX}/layout`, { sessionId: 's-reset', positions: {} }), res)
+    assert.equal(res.out.status, 200)
+    const read = fakeResponse()
+    await handler({ method: 'GET', url: `${API_PREFIX}/session/s-reset` }, read)
+    assert.deepEqual(JSON.parse(read.out.body).positions, {})
+  })
+})
+
 test('POST /canvas 存便签与分组框；形状不对 400', async () => {
   await withHome(async () => {
     const ok = fakeResponse()
