@@ -50,7 +50,36 @@ window.__ModuleLoader__ = { load(definition) { window.__DEF = definition } };
 window.__DOC = ${JSON.stringify(doc)};
 window.__ANSWER = ${JSON.stringify(answer)};
 window.fetch = async (url) => {
-  if (String(url).includes('/turn/')) {
+  const href = String(url);
+  if (href.includes('/sessions')) {
+    const count = (window.__DOC.nodes || []).length;
+    return { ok: true, status: 200, json: async () => ({ sessions: [
+      { sessionId: 'demo', title: '当前会话', nodeCount: count, canvasCount: 0, live: true },
+      { sessionId: 'other', title: '另一个会话', nodeCount: 18, canvasCount: 1, live: true },
+    ], total: 2 }) };
+  }
+  if (href.includes('/export/meta')) {
+    return { ok: true, status: 200, json: async () => ({
+      root: 'D:\\\\Obsidian all vault\\\\PCB设计',
+      exists: true,
+      topics: ['日常学习有感/杂乱但是很有趣的知识？/电源设计', '日常学习有感/杂乱但是很有趣的知识？/EDA-PCB'],
+      videos: [], projects: [],
+    }) };
+  }
+  if (href.includes('/export/notes')) {
+    return { ok: true, status: 200, json: async () => ({ dir: 'x', files: ['反激调试.md', '环路补偿.md'] }) };
+  }
+  if (href.includes('/export')) {
+    return { ok: true, status: 200, json: async () => ({
+      written: false,
+      title: '反激调试笔记',
+      relPath: '日常学习有感/杂乱但是很有趣的知识？/电源设计/反激调试笔记.md',
+      target: { dir: '日常学习有感/杂乱但是很有趣的知识？/电源设计', isNew: false },
+      nodeCount: 5,
+      markdown: '---\\n分类: 电源设计\\n标签: [TreeTalk]\\n---\\n\\n# 反激调试笔记\\n\\n> [!info] 来源\\n> - DSH 会话\\n> - 构成：会话回合 4 个 · 画布生成 1 个\\n\\n## 思维路径\\n\\n- **根结论**\\n  - **第二结论** 〈画布生成〉 〔成立〕\\n',
+    }) };
+  }
+  if (href.includes('/turn/')) {
     return { ok: true, status: 200, json: async () => ({ turn: 1, question: '(演示) 这一问是什么', answer: window.__ANSWER }) };
   }
   return { ok: true, status: 200, json: async () => window.__DOC };
