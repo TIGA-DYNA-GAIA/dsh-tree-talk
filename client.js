@@ -164,6 +164,21 @@ window.__ModuleLoader__.load({
         background: 'var(--dsw-alias-state-warn-primary, #d9a441)',
       },
       nodePicked: { boxShadow: '0 0 0 2px var(--dsw-alias-brand-primary, #4d6bfe)' },
+      /** 搜索时没命中的泡泡暗下去，但不隐藏（布局不跳）。 */
+      nodeDim: { opacity: 0.18 },
+      searchRow: { display: 'flex', alignItems: 'center', gap: 6, margin: '0 10px 6px' },
+      searchInput: {
+        flex: '1 1 auto',
+        minWidth: 0,
+        border: '1px solid var(--dsw-alias-border-l1, #e3e3ea)',
+        borderRadius: 8,
+        background: 'transparent',
+        color: 'inherit',
+        font: 'inherit',
+        fontSize: 12,
+        padding: '3px 8px',
+      },
+      searchCount: { fontSize: 11, opacity: 0.6, flex: 'none' },
       /** 分组框：半透明底 + 虚线边，压在所有泡泡下面。 */
       group: {
         position: 'absolute',
@@ -440,6 +455,22 @@ window.__ModuleLoader__.load({
     }
 
     /**
+     * 搜索：标题、本地摘要、AI 摘要，任一处命中就算。
+     * 空查询等于「全命中」，这样界面不用为两种状态写两套逻辑。
+     */
+    function matchNodes(nodes, query) {
+      const list = Array.isArray(nodes) ? nodes : []
+      const needle = String(query ?? '').trim().toLowerCase()
+      if (needle === '') return new Set(list.map((node) => node.id))
+      const out = new Set()
+      for (const node of list) {
+        const haystack = `${node.title ?? ''}\n${node.summary ?? ''}\n${node.aiSummary ?? ''}`.toLowerCase()
+        if (haystack.includes(needle)) out.add(node.id)
+      }
+      return out
+    }
+
+    /**
      * 自上而下的思维导图布局：根在最上，子节点往下展开；
      * 叶子横向排开，父节点落在子节点中间。一条直链就是一根竖线，不占宽度。
      *
@@ -540,6 +571,10 @@ window.__ModuleLoader__.load({
       const [canvasDraft, setCanvasDraft] = useState({})
       /** Shift 多选出来的泡泡：只用来「成组」。 */
       const [picked, setPicked] = useState(() => new Set())
+      /** 搜索：命中的泡泡亮、其余暗下去；不重排，位置记忆不被打乱。 */
+      const [searchOpen, setSearchOpen] = useState(false)
+      const [query, setQuery] = useState('')
+      const [matchCursor, setMatchCursor] = useState(0)
       /** 发送前预览：ThoughtDAG 的「先看清模型会读到什么，再发」。 */
       const [preview, setPreview] = useState(null)
       const dragRef = useRef(null)
@@ -608,10 +643,42 @@ window.__ModuleLoader__.load({
         return () => { source.close() }
       }, [sessionId])
 
+      const matches = useMemo(() => matchNodes(doc?.nodes, query), [doc, query])
+      const matchList = useMemo(() => (doc?.nodes ?? []).filter((node) => matches.has(node.id)), [doc, matches])
+
       const graph = useMemo(
         () => layoutTree(doc, collapsed, { ...(doc?.positions ?? {}), ...dragPos }, edgeKindsFor(doc, edgeDraft)),
         [doc, collapsed, dragPos, edgeDraft],
       )
+
+      /** 把某个泡泡滚到视口里（搜索跳转用）。 */
+      const focusNode = useCallback((node) => {
+        const element = scrollRef.current
+        if (element === null || node === undefined) return
+        const placed = graph.placed.find((item) => item.node.id === node.id)
+        if (placed === undefined) return
+        element.scrollTo({
+          left: Math.max(0, placed.x * scale - 60),
+          top: Math.max(0, placed.y * scale - 60),
+          behavior: 'smooth',
+        })
+        setSelected(node.id)
+      }, [graph.placed, scale])
+
+      const stepMatch = useCallback((delta) => {
+        if (matchList.length === 0) return
+        const next = (matchCursor + delta + matchList.length) % matchList.length
+        setMatchCursor(next)
+        focusNode(matchList[next])
+      }, [focusNode, matchCursor, matchList])
+
+      useEffect(() => {
+        if (query === '') return
+        setMatchCursor(0)
+        focusNode(matchList[0])
+        // 只在查询变化时跳第一次，matchList 变化不重复抢视口
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+      }, [query])
 
       // 1:1 画布：思维导图靠滚动查看，不缩放文字
       useLayoutEffect(() => {
@@ -1076,6 +1143,7 @@ window.__ModuleLoader__.load({
             onClick: () => setScale(1),
             title: '复位到 100%',
           }, `${Math.round(scale * 100)}%`),
+          h('button', { style: styles.iconBtn, onClick: () => setSearchOpen((open) => !open), title: '搜索泡泡' }, '🔍'),
           h('button', { style: styles.iconBtn, onClick: addNote, title: '在画布上贴一张便签' }, '＋便签'),
           h('button', { style: styles.iconBtn, onClick: groupPicked, title: '把选中的泡泡圈成一组（Shift 点选多个）' }, '▦ 成组'),
           h('button', {
@@ -1087,6 +1155,30 @@ window.__ModuleLoader__.load({
           h('button', { style: styles.iconBtn, onClick: openExporter, title: '把选中的泡泡整理成一篇笔记写进 Obsidian 库' }, '⤓ 导出'),
           h('button', { style: styles.iconBtn, onClick: () => { setDoc(null); setError(null); load(() => true) }, title: '刷新' }, '⟳'),
         ),
+        searchOpen
+          ? h(
+            'div',
+            { style: styles.searchRow },
+            h('input', {
+              value: query,
+              placeholder: '搜标题 / 摘要…',
+              style: styles.searchInput,
+              onChange: (event) => setQuery(event.target.value),
+              onKeyDown: (event) => {
+                if (event.key === 'Enter') stepMatch(event.shiftKey ? -1 : 1)
+                if (event.key === 'Escape') { setSearchOpen(false); setQuery('') }
+              },
+            }),
+            query === '' ? null : h('span', { style: styles.searchCount }, `${matchList.length} 个匹配`),
+            query === '' ? null : h('button', { style: styles.iconBtn, onClick: () => stepMatch(-1), title: '上一个' }, '‹'),
+            query === '' ? null : h('button', { style: styles.iconBtn, onClick: () => stepMatch(1), title: '下一个' }, '›'),
+            h('button', {
+              style: styles.iconBtn,
+              onClick: () => { setSearchOpen(false); setQuery('') },
+              title: '关闭搜索',
+            }, '×'),
+          )
+          : null,
         pending === null
           ? null
           : h(
@@ -1277,6 +1369,7 @@ window.__ModuleLoader__.load({
                       ...(item.node.kind === 'side' ? styles.nodeSide : {}),
                       ...(selected === item.node.id ? styles.nodeActive : {}),
                       ...(picked.has(item.node.id) ? styles.nodePicked : {}),
+                      ...(query !== '' && !matches.has(item.node.id) ? styles.nodeDim : {}),
                       ...(hoverId === item.node.id ? styles.nodeHover : {}),
                     },
                     title: `${item.node.title}\n（拖动可摆位置 · 双击看原文 · Shift 点选来成组）`,
@@ -1417,6 +1510,7 @@ window.__ModuleLoader__.load({
     return {
       /** 给测试用的语义内核：连线状态 → 上下文。 */
       composeContext,
+      matchNodes,
       EDGE_SOLID,
       EDGE_DASHED,
       EDGE_CUT,

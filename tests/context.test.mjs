@@ -72,3 +72,26 @@ test('doc 里存的状态与点击时的临时状态会合并（后者覆盖前�
   assert.equal(built.solid, 3)
   assert.match(built.text, /根问题/)
 })
+
+test('搜索：空查询等于全命中，界面不用写两套逻辑', () => {
+  assert.equal(mod.matchNodes(doc.nodes, '').size, 3)
+  assert.equal(mod.matchNodes(doc.nodes, '   ').size, 3)
+})
+
+test('搜索：标题、本地摘要、AI 摘要任一处命中', () => {
+  const nodes = [
+    { id: 'a', title: '反激变压器', summary: '算匝比' },
+    { id: 'b', title: '空载啸叫', summary: '跳周期', aiSummary: '轻载不稳' },
+    { id: 'c', title: '其他', summary: '无关' },
+  ]
+  assert.deepEqual([...mod.matchNodes(nodes, '反激')], ['a'])
+  assert.deepEqual([...mod.matchNodes(nodes, '跳周期')], ['b'])
+  assert.deepEqual([...mod.matchNodes(nodes, '轻载')], ['b'], 'AI 摘要也要能搜到')
+  assert.equal(mod.matchNodes(nodes, '不存在').size, 0)
+})
+
+test('搜索：英文不区分大小写', () => {
+  const nodes = [{ id: 'a', title: 'TreeTalk 插件', summary: '' }]
+  assert.equal(mod.matchNodes(nodes, 'treetalk').size, 1)
+  assert.equal(mod.matchNodes(nodes, 'TREETALK').size, 1)
+})
