@@ -951,6 +951,8 @@ window.__ModuleLoader__.load({
             project: options.project ?? '',
             title: options.title ?? '',
             tags: Array.isArray(options.tags) ? options.tags : undefined,
+            mode: options.mode === 'append' ? 'append' : 'new',
+            targetFile: options.targetFile ?? '',
             dryRun: options.dryRun !== false,
           }),
         })
@@ -959,19 +961,51 @@ window.__ModuleLoader__.load({
         return data
       }, [picked, selected, sessionId])
 
+      /** 目标目录里现有哪些笔记（「追加到…」用）。 */
+      const loadNotes = useCallback(async (dir) => {
+        if (typeof dir !== 'string' || dir === '') return []
+        try {
+          const response = await fetch(`${API_ROOT}/export/notes?dir=${encodeURIComponent(dir)}`, { credentials: 'same-origin' })
+          const data = await response.json().catch(() => ({}))
+          return Array.isArray(data?.files) ? data.files : []
+        } catch {
+          return []
+        }
+      }, [])
+
       const openExporter = useCallback(async () => {
         try {
           const meta = await (await fetch(`${API_ROOT}/export/meta`, { credentials: 'same-origin' })).json()
           const category = (meta.topics ?? [])[0] ?? ''
           const preview = await runExport({ axis: 'topic', category, dryRun: true })
-          setExporter({ meta, axis: 'topic', category, title: preview.title ?? '', tags: [], preview, error: null, suggesting: false })
+          const files = await loadNotes(category)
+          setExporter({
+            meta,
+            axis: 'topic',
+            category,
+            title: preview.title ?? '',
+            tags: [],
+            files,
+            mode: 'new',
+            targetFile: files.length > 0 ? `${category}/${files[0]}` : '',
+            preview,
+            error: null,
+            suggesting: false,
+          })
         } catch (failure) {
           setNotice(`导出没跑通：${String(failure?.message ?? failure)}`)
         }
-      }, [runExport])
+      }, [loadNotes, runExport])
 
       const applyExporter = useCallback(async (next) => {
-        const merged = { ...(exporter ?? {}), ...next }
+        // 换分类要顺带换「已有笔记」列表
+        const extra = typeof next.category === 'string'
+          ? await loadNotes(next.category).then((files) => ({
+            files,
+            targetFile: files.length > 0 ? `${next.category}/${files[0]}` : '',
+          }))
+          : {}
+        const merged = { ...(exporter ?? {}), ...next, ...extra }
         setExporter({ ...merged, error: null })
         try {
           const preview = await runExport({
@@ -979,13 +1013,15 @@ window.__ModuleLoader__.load({
             category: merged.category,
             title: merged.title,
             tags: merged.tags,
+            mode: merged.mode,
+            targetFile: merged.targetFile,
             dryRun: true,
           })
           setExporter((prev) => (prev === null ? prev : { ...prev, preview, title: preview.title ?? prev.title }))
         } catch (failure) {
           setExporter((prev) => (prev === null ? prev : { ...prev, error: String(failure?.message ?? failure) }))
         }
-      }, [exporter, runExport])
+      }, [exporter, loadNotes, runExport])
 
       /** 让模型提一份笔记元信息；它给不出来就保留现状，不挡导出。 */
       const suggestExport = useCallback(async () => {
@@ -1020,7 +1056,7 @@ window.__ModuleLoader__.load({
       const commitExport = useCallback(async () => {
         if (exporter === null) return
         try {
-          const result = await runExport({ axis: exporter.axis, category: exporter.category, title: exporter.title, tags: exporter.tags, dryRun: false })
+          const result = await runExport({ axis: exporter.axis, category: exporter.category, title: exporter.title, tags: exporter.tags, mode: exporter.mode, targetFile: exporter.targetFile, dryRun: false })
           setExporter({ ...exporter, preview: result, error: null })
           setNotice(`已写进库：${result.relPath}`)
         } catch (failure) {
@@ -1221,6 +1257,27 @@ window.__ModuleLoader__.load({
                 ? (exporter.meta.topics ?? [])
                 : [...(exporter.meta.topics ?? []), exporter.category]
               ).map((name) => h('option', { key: name, value: name }, name))),
+              h('select', {
+                value: exporter.mode ?? 'new',
+                style: styles.exportInput,
+                onChange: (event) => applyExporter({ mode: event.target.value }),
+              }, [
+                h('option', { key: 'new', value: 'new' }, '写新笔记'),
+                h('option', { key: 'append', value: 'append' }, '追加到已有'),
+              ]),
+              (exporter.mode ?? 'new') === 'append'
+                ? h('select', {
+                  value: exporter.targetFile ?? '',
+                  style: styles.exportInput,
+                  onChange: (event) => applyExporter({ targetFile: event.target.value }),
+                }, (exporter.files ?? []).length === 0
+                  ? [h('option', { key: '__none', value: '' }, '这个目录里还没有笔记')]
+                  : (exporter.files ?? []).map((name) => h(
+                    'option',
+                    { key: name, value: `${exporter.category}/${name}` },
+                    name,
+                  )))
+                : null,
               h('button', { style: styles.continueBtn, onClick: commitExport }, '写进库'),
               h('button', { style: styles.continueBtn, onClick: () => setExporter(null) }, '关掉'),
             ),
@@ -1236,7 +1293,11 @@ window.__ModuleLoader__.load({
                 title: '让模型读这段思考，给出标题、分类和标签',
               }, exporter.suggesting === true ? '✨ 想…' : '✨ 让模型建议'),
             ),
-            exporter.preview === null ? null : h('pre', { style: styles.previewBody }, exporter.preview.markdown),
+            exporter.preview === null
+              ? null
+              : h('pre', { style: styles.previewBody }, (exporter.mode ?? 'new') === 'append'
+                ? (exporter.preview.section ?? exporter.preview.markdown)
+                : exporter.preview.markdown),
             exporter.error === null ? null : h('div', { style: styles.staleNote }, exporter.error),
           ),
         error !== null

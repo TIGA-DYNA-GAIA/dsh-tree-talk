@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, mkdir } from 'node:fs/promises'
+import { mkdtemp, mkdir, writeFile } from 'node:fs/promises'
 import { existsSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -219,6 +219,61 @@ test('POST /export：dryRun 只出预览，dryRun:false 才落盘', async () => 
       const file = join(vault, ...done.relPath.split('/'))
       assert.equal(existsSync(file), true, '写盘后文件应该存在')
       assert.match(readFileSync(file, 'utf8'), /# 测试笔记/)
+    } finally {
+      if (previousVault === undefined) delete process.env.TREE_TALK_VAULT
+      else process.env.TREE_TALK_VAULT = previousVault
+    }
+  })
+})
+
+test('POST /export 追加模式：预览不动文件，写盘也只在末尾接一段', async () => {
+  await withHome(async (home) => {
+    const vault = join(home, 'vault')
+    const relDir = '日常学习有感/杂乱但是很有趣的知识？/电源设计'
+    const dir = join(vault, ...relDir.split('/'))
+    await mkdir(dir, { recursive: true })
+    const target = `${relDir}/已有笔记.md`
+    const original = '# 已有笔记\n\n旧内容\n'
+    await writeFile(join(dir, '已有笔记.md'), original, 'utf8')
+
+    const previousVault = process.env.TREE_TALK_VAULT
+    process.env.TREE_TALK_VAULT = vault
+    try {
+      await writeTree({
+        ...emptyDoc('s-app'),
+        nodes: [{ id: 't1', parentId: null, title: '新问题', summary: '新结论', brief: '' }],
+      })
+
+      const preview = fakeResponse()
+      await handler(streamRequest(`${API_PREFIX}/export`, {
+        sessionId: 's-app',
+        mode: 'append',
+        targetFile: target,
+        axis: 'topic',
+        category: '电源设计',
+        dryRun: true,
+      }), preview)
+      assert.equal(preview.out.status, 200)
+      const draft = JSON.parse(preview.out.body)
+      assert.equal(draft.mode, 'append')
+      assert.ok(draft.markdown.startsWith(original.trim()), '原文要在最前面')
+      assert.match(draft.section, /## 追加 · /)
+      assert.equal(readFileSync(join(dir, '已有笔记.md'), 'utf8'), original, '预览不许改文件')
+
+      const real = fakeResponse()
+      await handler(streamRequest(`${API_PREFIX}/export`, {
+        sessionId: 's-app',
+        mode: 'append',
+        targetFile: target,
+        axis: 'topic',
+        category: '电源设计',
+        dryRun: false,
+      }), real)
+      assert.equal(real.out.status, 200)
+      const after = readFileSync(join(dir, '已有笔记.md'), 'utf8')
+      assert.ok(after.startsWith(original.trim()))
+      assert.match(after, /## 追加 · /)
+      assert.match(after, /新结论/)
     } finally {
       if (previousVault === undefined) delete process.env.TREE_TALK_VAULT
       else process.env.TREE_TALK_VAULT = previousVault
