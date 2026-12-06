@@ -7,7 +7,7 @@
  * 纯逻辑在 lib/tree.js，落盘在 lib/store.js，路由在 lib/api.js。
  */
 
-import { commitTurn, humanTextOf, nodesFromEvents, summaryOf, textOfMessage } from './lib/tree.js'
+import { commitTurn, humanTextOf, nodesFromEvents, summaryOf, textOfMessage, turnsFromEvents } from './lib/tree.js'
 import { readTree, writeTree } from './lib/store.js'
 import { ensureContextFp } from './lib/stale.js'
 import { buildSuggestPrompt, parseSuggest } from './lib/suggest.js'
@@ -51,22 +51,47 @@ export function apply(ctx) {
   }
 
   /**
-   * 把一个已经在跑的会话的历史回合补建成树。
-   * 空树直接建；旧版本留下的「没有 summary」的树也会重建一次（只重建没被人改过的节点）。
+   * 把一个已经在跑的会话补成树。
+   * 三件事：空树建全量、旧版本的不完整树重建一次、以及「补漏」——
+   * 插件在回合中途被重载时那一回合的 turn/end 会丢，靠会话日志补回来。
    */
   const backfill = (session) => {
     const events = session?.snapshotEvents?.() ?? []
     if (!Array.isArray(events) || events.length === 0) return
+    const turns = turnsFromEvents(events)
+    if (turns.length === 0) return
     return docFor(session.id).then(async (doc) => {
       if (doc.nodes.length > 0) {
         const pristine = doc.nodes.every((node) => node.status === 'seed' && node.flag === 'normal' && node.kind === 'main')
         const complete = doc.nodes.every((node) => typeof node.summary === 'string' && node.summary !== '')
-        if (complete || !pristine) return
+        if (!complete && pristine) {
+          const { tree } = nodesFromEvents(events)
+          if (tree.nodes.length === 0) return
+          await persist(session.id, { ...doc, ...tree })
+          refineMissing(session, 2)
+          return
+        }
       }
-      const { tree } = nodesFromEvents(events)
-      if (tree.nodes.length === 0) return
-      const merged = { ...doc, sessionTitle: doc.sessionTitle || '', ...tree }
-      await persist(session.id, merged)
+
+      const known = new Set(doc.nodes.map((node) => node.turn))
+      const missing = turns.filter((info) => !known.has(info.turn))
+      if (missing.length === 0) return
+
+      let tree = { nodes: [...doc.nodes], trunkCursor: doc.trunkCursor, focus: doc.focus }
+      for (const info of missing) {
+        tree = commitTurn(tree, {
+          id: `t${info.turn}`,
+          turn: info.turn,
+          userSeq: info.userSeq,
+          assistantSeq: info.assistantSeq,
+          text: info.text,
+          summary: summaryOf(info.answer),
+          createdAt: info.createdAt,
+          durationMs: info.durationMs,
+          tools: info.tools,
+        })
+      }
+      await persist(session.id, { ...doc, ...tree })
       refineMissing(session, 2)
     })
   }
@@ -266,15 +291,15 @@ export function apply(ctx) {
     }
 
     const current = pending.get(sessionId)
-    if (current === undefined) return
 
     // 这一回合调了几次工具：用来标「哪一步最贵」
     if (event.type === 'tool/call') {
-      current.tools = (current.tools ?? 0) + 1
+      if (current !== undefined) current.tools = (current.tools ?? 0) + 1
       return
     }
 
     if (event.type === 'assistant/message') {
+      if (current === undefined) return
       current.assistantSeq = event.seq
       current.turn ??= event.data?.turn
       current.answer = textOfMessage(event.data?.message)
@@ -284,33 +309,42 @@ export function apply(ctx) {
     if (event.type !== 'turn/end') return
 
     const completed = event.data?.reason?.kind === 'completed'
-    const turn = event.data?.turn ?? current.turn
+    const turn = event.data?.turn ?? current?.turn
     pending.delete(sessionId)
+    if (!completed || turn === undefined) return
 
-    if (!completed || current.assistantSeq === undefined || turn === undefined || current.text === '') return
+    // 插件在回合中途被重载时内存里的 pending 已经没了；
+    // 这时从会话日志把这个回合捞回来，别让那一回合从树里消失。
+    let info = current
+    if (info === undefined || info.assistantSeq === undefined || info.text === '') {
+      const events = session?.snapshotEvents?.() ?? []
+      info = turnsFromEvents(events).filter((item) => item.turn === turn).pop() ?? info
+    }
+    if (info === undefined || info.assistantSeq === undefined || info.text === '') return
 
     enqueue(sessionId, async () => {
       const doc = await docFor(sessionId)
+      // 已经记过（比如补漏先跑过）就别重复插
+      if (doc.nodes.some((node) => node.turn === turn)) return
       const side = doc.pendingSide ?? null
-      const endedAt = event.time ?? Date.now()
-      const startedAt = typeof current.startedAt === 'number' ? current.startedAt : 0
+      const endedAt = info.createdAt ?? (event.time ?? Date.now())
       const tree = commitTurn(doc, {
         id: `t${turn}`,
         turn,
         kind: side === null ? 'main' : 'side',
         parentId: side === null ? undefined : side.anchorId,
-        userSeq: current.userSeq,
-        assistantSeq: current.assistantSeq,
-        text: current.text,
-        summary: summaryOf(current.answer),
+        userSeq: info.userSeq,
+        assistantSeq: info.assistantSeq,
+        text: info.text,
+        summary: summaryOf(info.answer),
         createdAt: endedAt,
-        durationMs: startedAt > 0 && endedAt > startedAt ? endedAt - startedAt : 0,
-        tools: current.tools ?? 0,
+        durationMs: info.durationMs ?? 0,
+        tools: info.tools ?? 0,
       })
       // 旁支问完自动回主干：焦点回到主干游标，待挂状态清空
       const merged = { ...doc, ...tree, pendingSide: null, focus: tree.trunkCursor }
       await persist(sessionId, merged)
-      refineNode(session, `t${turn}`, current.text, current.answer)
+      refineNode(session, `t${turn}`, info.text, info.answer)
     })
   })
 

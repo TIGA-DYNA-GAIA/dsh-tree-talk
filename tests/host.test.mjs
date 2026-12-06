@@ -5,7 +5,7 @@ import { mkdtemp } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { apply } from '../index.js'
-import { readTree } from '../lib/store.js'
+import { readTree, writeTree, emptyDoc } from '../lib/store.js'
 
 const waitFor = async (check, timeoutMs = 1500) => {
   const started = Date.now()
@@ -199,5 +199,59 @@ test('取消旁支后，下一问回到主干', async () => {
     const doc = await readTree('session-14', home)
     assert.equal(doc.nodes[1].kind, 'main')
     assert.equal(doc.nodes[1].parentId, 't1')
+  })
+})
+
+/** 带时间戳与工具调用的一回合事件（验证元信息与补漏）。 */
+function timedTurn(turnNo, question, answer, base = 1000) {
+  return [
+    { type: 'user/message', seq: turnNo * 10, time: base, data: { role: 'user', content: [{ type: 'text', text: question }] } },
+    { type: 'turn/start', seq: turnNo * 10 + 1, time: base, data: { turn: turnNo } },
+    { type: 'tool/call', seq: turnNo * 10 + 2, time: base + 200, data: { callId: `c${turnNo}`, name: 'read' } },
+    { type: 'assistant/message', seq: turnNo * 10 + 3, time: base + 1800, data: { turn: turnNo, message: { role: 'assistant', content: [{ type: 'text', text: answer }] } } },
+    { type: 'turn/end', seq: turnNo * 10 + 4, time: base + 2200, data: { turn: turnNo, reason: { kind: 'completed' } } },
+  ]
+}
+
+test('插件在回合中途被重载：只收到 turn/end，也要靠日志把这一回合捞回来', async () => {
+  await withHome(async (home) => {
+    const { emit } = fakeCtx()
+    const events = timedTurn(1, '被丢掉的问', '捞回来的答。')
+    const session = { id: 'session-recover', snapshotEvents: () => events }
+    // 只补发 turn/end：模拟内存里的 pending 已经没了
+    emit(session, events[events.length - 1])
+    const ok = await waitFor(async () => (await readTree('session-recover', home)).nodes.length === 1)
+    assert.ok(ok, '应该从会话日志里把这个回合补回来')
+    const doc = await readTree('session-recover', home)
+    assert.equal(doc.nodes[0].title, '被丢掉的问')
+    assert.equal(doc.nodes[0].tools, 1, '工具次数也要补上')
+    assert.equal(doc.nodes[0].durationMs, 2200, '耗时从 turn/start 到 turn/end')
+  })
+})
+
+test('漏掉的回合会在读树时补上，且补漏是幂等的', async () => {
+  await withHome(async (home) => {
+    const { ctx, live } = fakeCtx()
+    const events = [...timedTurn(1, '第一问', '第一答。'), ...timedTurn(2, '第二问', '第二答。', 5000)]
+    await writeTree({
+      ...emptyDoc('session-gap'),
+      nodes: [{ id: 't1', parentId: null, turn: 1, kind: 'main', title: '第一问', summary: '第一答。', brief: '', status: 'seed', flag: 'normal' }],
+      trunkCursor: 't1',
+      focus: 't1',
+    })
+    const session = { id: 'session-gap', snapshotEvents: () => events }
+    live.set('session-gap', session)
+
+    const res = fakeResponse()
+    await ctx.route.handler({ method: 'GET', url: '/tree-talk/api/session/session-gap', headers: {} }, res)
+    assert.equal(res.out.status, 200)
+    const body = JSON.parse(res.out.body)
+    assert.equal(body.nodes.length, 2, '缺的第二回合应该补上')
+    assert.equal(body.nodes[1].turn, 2)
+    assert.equal(body.nodes[1].parentId, 't1')
+
+    const again = fakeResponse()
+    await ctx.route.handler({ method: 'GET', url: '/tree-talk/api/session/session-gap', headers: {} }, again)
+    assert.equal(JSON.parse(again.out.body).nodes.length, 2, '补漏必须幂等')
   })
 })
