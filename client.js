@@ -197,8 +197,30 @@ window.__ModuleLoader__.load({
         padding: '3px 8px',
       },
       searchCount: { fontSize: 11, opacity: 0.6, flex: 'none' },
+      readonlyBar: {
+        display: 'flex',
+        alignItems: 'center',
+        gap: 6,
+        margin: '0 10px 6px',
+        padding: '3px 8px',
+        borderRadius: 8,
+        background: 'var(--dsw-alias-bg-layer-2, #f4f4f7)',
+        fontSize: 11.5,
+        opacity: 0.9,
+      },
       /** 工具条里把缩放推到右边 */
       toolbarGap: { flex: '1 1 auto', minWidth: 4 },
+      sessionPicker: {
+        flex: '0 1 140px',
+        minWidth: 0,
+        border: '1px solid var(--dsw-alias-border-l1, #e3e3ea)',
+        borderRadius: 6,
+        background: 'transparent',
+        color: 'inherit',
+        font: 'inherit',
+        fontSize: 11,
+        padding: '1px 2px',
+      },
       /** 分组框：半透明底 + 虚线边，压在所有泡泡下面。 */
       group: {
         position: 'absolute',
@@ -679,6 +701,13 @@ window.__ModuleLoader__.load({
 
     function TreePanel(props) {
       const sessionId = props?.sessionId ?? props?.session?.id
+      /** 会话列表（标准 prop）：用来在树页里翻别的会话 —— Session Atlas 的第一小步。 */
+      const listHook = props?.useSessions
+      const sessionList = typeof listHook === 'function' ? listHook((state) => state) : null
+      /** 正在查看哪个会话；null = 就是当前会话。 */
+      const [viewId, setViewId] = useState(null)
+      const viewing = viewId !== null && viewId !== sessionId ? viewId : sessionId
+      const readOnly = viewing !== sessionId
       const seeded = props?.initialDoc ?? null
       const [doc, setDoc] = useState(seeded)
       const [error, setError] = useState(null)
@@ -718,8 +747,8 @@ window.__ModuleLoader__.load({
       const lastNodeRef = useRef(null)
 
       const load = useCallback(async (alive) => {
-        if (!sessionId) return
-        const url = `${API}${encodeURIComponent(sessionId)}`
+        if (!viewing) return
+        const url = `${API}${encodeURIComponent(viewing)}`
         try {
           const response = await fetch(url, { credentials: 'same-origin' })
           if (!response.ok) throw new Error(`HTTP ${response.status} · ${url}`)
@@ -739,7 +768,7 @@ window.__ModuleLoader__.load({
             )
           }
         }
-      }, [sessionId])
+      }, [viewing])
 
       useEffect(() => {
         if (seeded !== null) return undefined
@@ -756,8 +785,8 @@ window.__ModuleLoader__.load({
 
       /** 实时：Host 一写树就推过来，别的窗口改了这边立刻同步。 */
       useEffect(() => {
-        if (!sessionId || typeof EventSource === 'undefined') return undefined
-        const source = new EventSource(`${API_ROOT}/events?sessionId=${encodeURIComponent(sessionId)}`)
+        if (!viewing || typeof EventSource === 'undefined') return undefined
+        const source = new EventSource(`${API_ROOT}/events?sessionId=${encodeURIComponent(viewing)}`)
         source.addEventListener('change', (event) => {
           try {
             setDoc(JSON.parse(event.data))
@@ -767,7 +796,7 @@ window.__ModuleLoader__.load({
           }
         })
         return () => { source.close() }
-      }, [sessionId])
+      }, [viewing])
 
       const matches = useMemo(() => matchNodes(doc?.nodes, query), [doc, query])
       const notes = canvasDraft.notes ?? doc?.notes ?? []
@@ -1540,6 +1569,23 @@ window.__ModuleLoader__.load({
             : null,
           h('button', { style: styles.iconBtn, onClick: openExporter, title: '把选中的泡泡整理成一篇笔记写进 Obsidian 库' }, '⤓'),
           h('button', { style: styles.iconBtn, onClick: () => { setDoc(null); setError(null); load(() => true) }, title: '刷新' }, '⟳'),
+          Array.isArray(sessionList?.ids) && sessionList.ids.length > 1
+            ? h('select', {
+              value: viewing ?? '',
+              style: styles.sessionPicker,
+              title: '换个会话看它的树（只读浏览）',
+              onChange: (event) => {
+                const next = event.target.value
+                setViewId(next === sessionId ? null : next)
+                setDoc(null)
+                setSelected(null)
+              },
+            }, sessionList.ids.map((id) => h(
+              'option',
+              { key: id, value: id },
+              `${id === sessionId ? '当前：' : ''}${sessionList.byId?.[id]?.displayTitle ?? sessionList.byId?.[id]?.title ?? id.slice(-8)}`,
+            )))
+            : null,
           h('span', { style: styles.toolbarGap }),
           h('button', {
             style: styles.iconBtn,
@@ -1557,6 +1603,17 @@ window.__ModuleLoader__.load({
             title: '放大',
           }, '+'),
         ),
+        readOnly
+          ? h(
+            'div',
+            { style: styles.readonlyBar },
+            h('span', { style: { flex: '1 1 auto' } }, '只读浏览另一个会话的树'),
+            h('button', {
+              style: styles.continueBtn,
+              onClick: () => { setViewId(null); setDoc(null); setSelected(null) },
+            }, '回到当前会话'),
+          )
+          : null,
         searchOpen
           ? h(
             'div',

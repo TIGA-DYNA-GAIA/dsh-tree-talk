@@ -104,6 +104,31 @@ test('隐藏的泡泡不画在树上', () => {
   assert.match(html, /第一个问题/, '其它泡泡照旧')
 })
 
+test('会话下拉：有会话列表时能切去看别的会话', () => {
+  const Panel = components()['conversation.view']
+  const useSessions = (select) => select({
+    ids: ['session-x', 'session-other'],
+    byId: {
+      'session-x': { displayTitle: '当前这个' },
+      'session-other': { displayTitle: '另一个会话' },
+    },
+    current: 'session-x',
+  })
+  const html = renderToStaticMarkup(React.createElement(Panel, {
+    sessionId: 'session-x',
+    initialDoc: doc,
+    useSessions,
+  }))
+  assert.match(html, /另一个会话/, '下拉里要有别的会话')
+  assert.match(html, /当前：当前这个/, '当前会话要标出来')
+})
+
+test('没有会话列表时（比如 SSR 或预览）不渲染下拉，也不炸', () => {
+  const Panel = components()['conversation.view']
+  const html = renderToStaticMarkup(React.createElement(Panel, { sessionId: 'session-x', initialDoc: doc }))
+  assert.doesNotMatch(html, /<select/)
+})
+
 test('没有节点时给空状态，不画空图', () => {
   const Panel = components()['conversation.view']
   const html = renderToStaticMarkup(React.createElement(Panel, { sessionId: 'session-x', initialDoc: { nodes: [] } }))
