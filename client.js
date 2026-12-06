@@ -875,6 +875,23 @@ window.__ModuleLoader__.load({
       const costliest = useMemo(() => pickCostliest(doc?.nodes), [doc])
       const cost = useMemo(() => summarizeCost(doc?.nodes), [doc])
       const [costOpen, setCostOpen] = useState(false)
+      /** 跨会话搜索：在磁盘上所有树里找泡泡 */
+      const [crossMode, setCrossMode] = useState(false)
+      const [crossHits, setCrossHits] = useState(null)
+      const runCrossSearch = useCallback(async (text) => {
+        const query = String(text ?? '').trim()
+        if (query === '') {
+          setCrossHits(null)
+          return
+        }
+        try {
+          const response = await fetch(`${API_ROOT}/search?q=${encodeURIComponent(query)}&limit=20`, { credentials: 'same-origin' })
+          const data = await response.json().catch(() => ({}))
+          setCrossHits(response.ok && Array.isArray(data?.hits) ? data.hits : [])
+        } catch {
+          setCrossHits([])
+        }
+      }, [])
 
       const graph = useMemo(
         () => layoutTree(doc, collapsed, { ...(doc?.positions ?? {}), ...dragPos }, edgeKindsFor(doc, edgeDraft)),
@@ -1783,13 +1800,29 @@ window.__ModuleLoader__.load({
               style: styles.searchInput,
               onChange: (event) => setQuery(event.target.value),
               onKeyDown: (event) => {
-                if (event.key === 'Enter') stepMatch(event.shiftKey ? -1 : 1)
-                if (event.key === 'Escape') { setSearchOpen(false); setQuery('') }
+                if (event.key === 'Enter') {
+                  if (crossMode) runCrossSearch(query)
+                  else stepMatch(event.shiftKey ? -1 : 1)
+                }
+                if (event.key === 'Escape') { setSearchOpen(false); setQuery(''); setCrossHits(null) }
               },
             }),
-            query === '' ? null : h('span', { style: styles.searchCount }, `${matchList.length} 个匹配`),
-            query === '' ? null : h('button', { style: styles.iconBtn, onClick: () => stepMatch(-1), title: '上一个' }, '‹'),
-            query === '' ? null : h('button', { style: styles.iconBtn, onClick: () => stepMatch(1), title: '下一个' }, '›'),
+            h('button', {
+              style: { ...styles.iconBtn, opacity: crossMode ? 1 : 0.5 },
+              onClick: () => {
+                const next = !crossMode
+                setCrossMode(next)
+                if (next) runCrossSearch(query)
+                else setCrossHits(null)
+              },
+              title: crossMode ? '正在跨会话搜（回车搜全部会话）' : '只搜当前会话；点一下改成跨会话',
+            }, '🌐'),
+            crossMode
+              ? h('button', { style: styles.iconBtn, onClick: () => runCrossSearch(query), title: '搜全部会话' }, '↵')
+              : null,
+            query === '' || crossMode ? null : h('span', { style: styles.searchCount }, `${matchList.length} 个匹配`),
+            query === '' || crossMode ? null : h('button', { style: styles.iconBtn, onClick: () => stepMatch(-1), title: '上一个' }, '‹'),
+            query === '' || crossMode ? null : h('button', { style: styles.iconBtn, onClick: () => stepMatch(1), title: '下一个' }, '›'),
             h('button', {
               style: styles.iconBtn,
               onClick: () => { setSearchOpen(false); setQuery('') },
@@ -1797,6 +1830,31 @@ window.__ModuleLoader__.load({
             }, '×'),
           )
           : null,
+        crossHits === null
+          ? null
+          : h(
+            'div',
+            { style: styles.exportPanel },
+            h('div', { style: styles.previewHead },
+              crossHits.length === 0 ? '没有匹配（换个别词试试）' : `${crossHits.length} 条结果 · 点一条跳过去`),
+            crossHits.slice(0, 20).map((hit) => h(
+              'div',
+              { key: `${hit.sessionId}:${hit.nodeId}`, style: styles.costRow },
+              h('button', {
+                style: styles.costLink,
+                title: hit.question || hit.title,
+                onClick: () => {
+                  setViewId(hit.sessionId === sessionId ? null : hit.sessionId)
+                  setDoc(null)
+                  setSelected(hit.nodeId)
+                  setCrossHits(null)
+                  setQuery('')
+                  setSearchOpen(false)
+                },
+              }, `${hit.kind === 'why' ? '❓' : hit.kind === 'canvas' ? '✦' : '•'} ${hit.title}`),
+              h('span', { style: styles.costMeta }, (hit.sessionTitle || hit.sessionId.slice(-6)).slice(0, 10)),
+            )),
+          ),
         pending === null
           ? null
           : h(

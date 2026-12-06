@@ -270,6 +270,37 @@ test('POST /nodes/regenerate：画布节点原地重写、旧答案留档、会�
   })
 })
 
+test('GET /search 跨会话找泡泡；空查询 400', async () => {
+  await withHome(async () => {
+    await writeTree({
+      ...emptyDoc('s-a'),
+      sessionTitle: '电源会话',
+      nodes: [{ id: 't1', parentId: null, turn: 1, title: '反激变压器', summary: '先算匝比', brief: '' }],
+    })
+    await writeTree({
+      ...emptyDoc('s-b'),
+      sessionTitle: '插件会话',
+      nodes: [{ id: 'f1', parentId: null, turn: null, kind: 'why', title: '为什么导出失败', summary: '分类路由缺失', brief: '' }],
+    })
+
+    const res = fakeResponse()
+    await handler({ method: 'GET', url: `${API_PREFIX}/search?q=${encodeURIComponent('匝比')}`, headers: {} }, res)
+    assert.equal(res.out.status, 200)
+    const body = JSON.parse(res.out.body)
+    assert.equal(body.total, 1)
+    assert.equal(body.hits[0].nodeId, 't1')
+    assert.equal(body.hits[0].sessionTitle, '电源会话')
+
+    const why = fakeResponse()
+    await handler({ method: 'GET', url: `${API_PREFIX}/search?q=${encodeURIComponent('路由')}`, headers: {} }, why)
+    assert.equal(JSON.parse(why.out.body).hits[0].kind, 'why')
+
+    const empty = fakeResponse()
+    await handler({ method: 'GET', url: `${API_PREFIX}/search`, headers: {} }, empty)
+    assert.equal(empty.out.status, 400)
+  })
+})
+
 test('GET /sessions 列出磁盘上的树（含节点数、画布节点数、是否在线）', async () => {
   await withHome(async () => {
     await writeTree({ ...emptyDoc('session-a'), nodes: [{ id: 't1', parentId: null, turn: 1, title: '第一句问话', summary: '答', brief: '' }] })
