@@ -16,8 +16,8 @@ window.__ModuleLoader__.load({
     const TAB_KIND = 'tree-talk'
     const TAB_ID = 'dsh-tree-talk'
 
-    const NODE_W = 196
-    const NODE_H = 48
+    const NODE_W = 228
+    const NODE_H = 50
     const GAP_X = 30
     const GAP_Y = 34
 
@@ -33,8 +33,18 @@ window.__ModuleLoader__.load({
         padding: '8px 10px 6px',
         flex: '0 0 auto',
       },
-      title: { fontWeight: 600, letterSpacing: 0.2 },
-      count: { opacity: 0.55, fontSize: 11.5, flex: '1 1 auto' },
+      title: { fontWeight: 600, letterSpacing: 0.2, flex: '0 0 auto' },
+      /** 标题行：名字与统计各占一行，别和按钮抢同一行 */
+      count: { opacity: 0.55, fontSize: 11.5, flex: '1 1 auto', minWidth: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' },
+      /** 工具条：图标化，窄面板下自动换行，不再把文字挤成半个 */
+      toolbar: {
+        display: 'flex',
+        alignItems: 'center',
+        gap: 2,
+        flexWrap: 'wrap',
+        padding: '0 8px 6px',
+        flex: '0 0 auto',
+      },
       iconBtn: {
         background: 'none',
         border: 'none',
@@ -187,6 +197,8 @@ window.__ModuleLoader__.load({
         padding: '3px 8px',
       },
       searchCount: { fontSize: 11, opacity: 0.6, flex: 'none' },
+      /** 工具条里把缩放推到右边 */
+      toolbarGap: { flex: '1 1 auto', minWidth: 4 },
       /** 分组框：半透明底 + 虚线边，压在所有泡泡下面。 */
       group: {
         position: 'absolute',
@@ -1506,6 +1518,29 @@ window.__ModuleLoader__.load({
             (costliest === null
               ? ''
               : ` · 最贵 ${formatDuration(costliest.durationMs) || `${costliest.tools} 次工具`}`)),
+        ),
+        h(
+          'div',
+          { style: styles.toolbar },
+          h('button', { style: styles.iconBtn, onClick: () => setSearchOpen((open) => !open), title: '搜索泡泡' }, '🔍'),
+          h('button', { style: styles.iconBtn, onClick: addNote, title: '在画布上贴一张便签' }, '📝'),
+          h('button', { style: styles.iconBtn, onClick: groupPicked, title: '把选中的泡泡圈成一组（Shift 点选多个）' }, '▦'),
+          h('button', {
+            style: styles.iconBtn,
+            onClick: toggleAll,
+            title: collapsed.size > 0 ? '全部展开' : '全部收起（只留主干）',
+          }, collapsed.size > 0 ? '⤢' : '⤡'),
+          h('button', { style: styles.iconBtn, onClick: relayout, title: '清空手动位置，回到自动布局' }, '⟲'),
+          hiddenCount > 0
+            ? h('button', {
+              style: styles.iconBtn,
+              onClick: showAllHidden,
+              title: `把藏起来的 ${hiddenCount} 个泡泡放出来`,
+            }, `👁${hiddenCount}`)
+            : null,
+          h('button', { style: styles.iconBtn, onClick: openExporter, title: '把选中的泡泡整理成一篇笔记写进 Obsidian 库' }, '⤓'),
+          h('button', { style: styles.iconBtn, onClick: () => { setDoc(null); setError(null); load(() => true) }, title: '刷新' }, '⟳'),
+          h('span', { style: styles.toolbarGap }),
           h('button', {
             style: styles.iconBtn,
             onClick: () => setScale((current) => Math.max(0.4, Math.round((current - 0.1) * 10) / 10)),
@@ -1513,32 +1548,14 @@ window.__ModuleLoader__.load({
           }, '−'),
           h('button', {
             style: styles.iconBtn,
-            onClick: () => setScale((current) => Math.min(2, Math.round((current + 0.1) * 10) / 10)),
-            title: '放大',
-          }, '+'),
-          h('button', {
-            style: styles.iconBtn,
             onClick: () => setScale(1),
             title: '复位到 100%',
           }, `${Math.round(scale * 100)}%`),
-          h('button', { style: styles.iconBtn, onClick: () => setSearchOpen((open) => !open), title: '搜索泡泡' }, '🔍'),
-          h('button', { style: styles.iconBtn, onClick: addNote, title: '在画布上贴一张便签' }, '＋便签'),
-          h('button', { style: styles.iconBtn, onClick: groupPicked, title: '把选中的泡泡圈成一组（Shift 点选多个）' }, '▦ 成组'),
           h('button', {
             style: styles.iconBtn,
-            onClick: toggleAll,
-            title: collapsed.size > 0 ? '全部展开' : '全部收起（只留主干）',
-          }, collapsed.size > 0 ? '⤢ 展开' : '⤡ 收起'),
-          h('button', { style: styles.iconBtn, onClick: relayout, title: '清空手动位置，回到自动布局' }, '⟲ 整理'),
-          hiddenCount > 0
-            ? h('button', {
-              style: styles.iconBtn,
-              onClick: showAllHidden,
-              title: '把藏起来的泡泡放出来',
-            }, `👁 ${hiddenCount}`)
-            : null,
-          h('button', { style: styles.iconBtn, onClick: openExporter, title: '把选中的泡泡整理成一篇笔记写进 Obsidian 库' }, '⤓ 导出'),
-          h('button', { style: styles.iconBtn, onClick: () => { setDoc(null); setError(null); load(() => true) }, title: '刷新' }, '⟳'),
+            onClick: () => setScale((current) => Math.min(2, Math.round((current + 0.1) * 10) / 10)),
+            title: '放大',
+          }, '+'),
         ),
         searchOpen
           ? h(
@@ -1830,8 +1847,8 @@ window.__ModuleLoader__.load({
                   h(
                     'span',
                     { style: styles.lines },
-                    h('span', { style: styles.question }, shortOf(item.node.title, 16)),
-                    h('span', { style: styles.answer }, shortOf(item.node.aiSummary || item.node.summary || '…', 16)),
+                    h('span', { style: styles.question }, shortOf(item.node.title, 18)),
+                    h('span', { style: styles.answer }, shortOf(item.node.aiSummary || item.node.summary || '…', 18)),
                   ),
                   item.childCount > 0
                     ? h('span', {

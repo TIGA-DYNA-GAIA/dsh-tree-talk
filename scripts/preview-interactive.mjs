@@ -62,12 +62,19 @@ window.fetch = async (url) => {
   const definition = window.__DEF;
   const mod = definition.factory((name) => (name === 'react' ? window.React : undefined));
   const captured = {};
-  const services = { sidebarRightTabs: { register: () => () => {} }, sidebarRight: { openTab() {} } };
+  const services = {
+    connection: { api: { sessions: { prompt: async () => ({ result: { ok: true } }) } } },
+  };
   mod.apply({
     inject: (_deps, callback) => callback({ get: (name) => services[name] }),
     slots: { inject: (_name, factory) => factory(), register: (d, Component) => { captured[d.name] = Component; return () => {}; } },
   });
-  const Panel = captured['sidebar.right.pane.tab'];
+  // 树面板挂在对话区的切换页上（conversation.view）
+  const Panel = captured['conversation.view'];
+  if (typeof Panel !== 'function') {
+    document.getElementById('root').textContent = '预览失败：没有抓到 conversation.view 面板';
+    return;
+  }
   ReactDOM.createRoot(document.getElementById('root')).render(
     React.createElement(Panel, { sessionId: 'demo', initialDoc: window.__DOC })
   );

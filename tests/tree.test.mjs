@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   KIND, backToTrunk, commitTurn, depthOf, emptyTree, humanTextOf, nodesFromEvents,
-  parentFor, summaryOf, textOfMessage, titleOf,
+  parentFor, summaryOf, textOfMessage, titleOf, repairGoalTitles,
 } from '../lib/tree.js'
 
 test('humanTextOf 跳过注入的上下文，取人真正敲的那段', () => {
@@ -83,6 +83,42 @@ test('depthOf 数层数', () => {
   tree = commitTurn(tree, { id: 's1', kind: KIND.SIDE, turn: 2, userSeq: 3, assistantSeq: 4, text: '旁' })
   assert.equal(depthOf(tree, 't1'), 1)
   assert.equal(depthOf(tree, 's1'), 2)
+})
+
+test('humanTextOf 把「自动续跑目标」的标签读成标题，不把 <goal_round> 当提问', () => {
+  const goalMessage = {
+    role: 'user',
+    content: [{
+      type: 'text',
+      text: '<goal_round>\nObjective: "对照开源项目 ThoughtDAG 持续优化 TreeTalk"\nRound: 24/40\n\nContinue working toward the objective.\n</goal_round>',
+    }],
+  }
+  const text = humanTextOf(goalMessage)
+  assert.match(text, /^继续推进目标/)
+  assert.match(text, /对照开源项目/, '带上目标的一小截，便于区分')
+  assert.doesNotMatch(text, /goal_round/)
+  assert.ok(text.length <= 40, '标题不该长到被截断')
+})
+
+test('repairGoalTitles 把历史遗留的 <goalround> 标题改回来', () => {
+  const events = [{
+    type: 'user/message',
+    seq: 10,
+    data: {
+      role: 'user',
+      content: [{ type: 'text', text: '<goal_round>\nObjective: "对照开源项目 ThoughtDAG 优化"\n</goal_round>' }],
+    },
+  }]
+  const doc = {
+    nodes: [
+      { id: 't1', turn: 1, userSeq: 10, title: '<goalround>' },
+      { id: 't2', turn: 2, userSeq: 20, title: '正常提问' },
+    ],
+  }
+  const fixed = repairGoalTitles(doc, events)
+  assert.match(fixed.nodes[0].title, /^继续推进目标/)
+  assert.equal(fixed.nodes[1].title, '正常提问', '正常标题不动')
+  assert.equal(repairGoalTitles(fixed, events), fixed, '没有可修的就不复制')
 })
 
 test('nodesFromEvents 只认正常完成的回合', () => {

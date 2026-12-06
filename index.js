@@ -7,7 +7,7 @@
  * 纯逻辑在 lib/tree.js，落盘在 lib/store.js，路由在 lib/api.js。
  */
 
-import { commitTurn, humanTextOf, nodesFromEvents, summaryOf, textOfMessage, turnsFromEvents } from './lib/tree.js'
+import { commitTurn, humanTextOf, nodesFromEvents, summaryOf, textOfMessage, turnsFromEvents, repairGoalTitles } from './lib/tree.js'
 import { readTree, writeTree, listDocs } from './lib/store.js'
 import { openDomainStore, importMissing } from './lib/domain-store.js'
 import { ensureContextFp } from './lib/stale.js'
@@ -95,6 +95,12 @@ export function apply(ctx) {
     const turns = turnsFromEvents(events)
     if (turns.length === 0) return
     return docFor(session.id).then(async (doc) => {
+      // 先修历史标题（早期把 <goal_round> 标签当成了提问）
+      const repaired = repairGoalTitles(doc, events)
+      if (repaired !== doc) {
+        await persist(session.id, repaired)
+        doc = repaired
+      }
       if (doc.nodes.length > 0) {
         const pristine = doc.nodes.every((node) => node.status === 'seed' && node.flag === 'normal' && node.kind === 'main')
         const complete = doc.nodes.every((node) => typeof node.summary === 'string' && node.summary !== '')
