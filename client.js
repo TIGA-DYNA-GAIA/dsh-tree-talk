@@ -142,6 +142,70 @@ window.__ModuleLoader__.load({
         borderRadius: '50%',
         background: 'var(--dsw-alias-state-warn-primary, #d9a441)',
       },
+      nodePicked: { boxShadow: '0 0 0 2px var(--dsw-alias-brand-primary, #4d6bfe)' },
+      /** 分组框：半透明底 + 虚线边，压在所有泡泡下面。 */
+      group: {
+        position: 'absolute',
+        borderRadius: 12,
+        border: '1px dashed var(--dsw-alias-border-l2, #c9c9d2)',
+        background: 'var(--dsw-alias-bg-layer-2, rgba(127,127,127,.05))',
+        boxSizing: 'border-box',
+        zIndex: 0,
+      },
+      groupHead: {
+        display: 'flex',
+        alignItems: 'center',
+        gap: 4,
+        padding: '3px 6px',
+        cursor: 'grab',
+        borderBottom: '1px dashed var(--dsw-alias-border-l1, #e3e3ea)',
+      },
+      groupTitle: {
+        flex: '1 1 auto',
+        minWidth: 0,
+        border: 'none',
+        outline: 'none',
+        background: 'transparent',
+        color: 'inherit',
+        font: 'inherit',
+        fontSize: 11.5,
+        fontWeight: 600,
+        padding: 0,
+      },
+      /** 便签：淡黄底，头部是拖拽把手。 */
+      note: {
+        position: 'absolute',
+        display: 'flex',
+        flexDirection: 'column',
+        borderRadius: 8,
+        border: '1px solid var(--dsw-alias-state-warn-primary, #d9a441)',
+        background: 'color-mix(in srgb, var(--dsw-alias-state-warn-primary, #d9a441) 10%, var(--dsw-alias-bg-layer-1, #fff))',
+        boxSizing: 'border-box',
+        zIndex: 1,
+        overflow: 'hidden',
+      },
+      noteHead: {
+        display: 'flex',
+        alignItems: 'center',
+        gap: 4,
+        padding: '2px 4px 0 6px',
+        cursor: 'grab',
+        flex: '0 0 auto',
+      },
+      noteGrip: { flex: '1 1 auto', opacity: 0.35, fontSize: 9, letterSpacing: 1 },
+      noteBody: {
+        flex: '1 1 auto',
+        minHeight: 0,
+        resize: 'none',
+        border: 'none',
+        outline: 'none',
+        background: 'transparent',
+        color: 'inherit',
+        font: 'inherit',
+        fontSize: 11.5,
+        lineHeight: 1.5,
+        padding: '0 8px 6px',
+      },
       staleNote: {
         fontSize: 11,
         color: 'var(--dsw-alias-state-warn-primary, #b8860b)',
@@ -149,6 +213,7 @@ window.__ModuleLoader__.load({
       },
       node: {
         position: 'absolute',
+        zIndex: 2,
         display: 'flex',
         alignItems: 'center',
         gap: 7,
@@ -450,6 +515,10 @@ window.__ModuleLoader__.load({
       const [dragPos, setDragPos] = useState({})
       /** 连线状态的本地乐观副本：点了立刻变样，落盘在后台。 */
       const [edgeDraft, setEdgeDraft] = useState({})
+      /** 便签与分组框的本地副本（整表替换，松手/失焦落盘）。 */
+      const [canvasDraft, setCanvasDraft] = useState({})
+      /** Shift 多选出来的泡泡：只用来「成组」。 */
+      const [picked, setPicked] = useState(() => new Set())
       /** 发送前预览：ThoughtDAG 的「先看清模型会读到什么，再发」。 */
       const [preview, setPreview] = useState(null)
       const dragRef = useRef(null)
@@ -621,28 +690,94 @@ window.__ModuleLoader__.load({
         setDragPos({})
       }, [dragPos, sessionId])
 
-      const onNodePointerDown = (event, item) => {
+      const notes = canvasDraft.notes ?? doc?.notes ?? []
+      const groups = canvasDraft.groups ?? doc?.groups ?? []
+
+      /** 画布物件整表落盘。 */
+      const saveCanvas = useCallback((nextNotes, nextGroups) => {
+        setCanvasDraft({ notes: nextNotes, groups: nextGroups })
+        fetch(`${API_ROOT}/canvas`, {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ sessionId, notes: nextNotes, groups: nextGroups }),
+        }).catch(() => {})
+      }, [sessionId])
+
+      const addNote = useCallback(() => {
+        const offset = scrollRef.current === null ? 0 : scrollRef.current.scrollLeft
+        const note = {
+          id: `n${Date.now().toString(36)}`,
+          x: Math.max(8, offset + 16),
+          y: 8,
+          w: 200,
+          h: 92,
+          text: '',
+        }
+        saveCanvas([...notes, note], groups)
+      }, [groups, notes, saveCanvas])
+
+      /** 把 Shift 多选（或当前选中）的泡泡圈成一个组框。 */
+      const groupPicked = useCallback(() => {
+        const ids = picked.size > 0 ? [...picked] : (selected === null ? [] : [selected])
+        if (ids.length === 0) {
+          setNotice('先点几个泡泡（Shift 多选），再点「成组」')
+          return
+        }
+        const placed = graph.placed.filter((item) => ids.includes(item.node.id))
+        if (placed.length === 0) return
+        const minX = Math.min(...placed.map((item) => item.x)) - 24
+        const minY = Math.min(...placed.map((item) => item.y)) - 36
+        const maxX = Math.max(...placed.map((item) => item.x + NODE_W)) + 24
+        const maxY = Math.max(...placed.map((item) => item.y + NODE_H)) + 24
+        saveCanvas(notes, [...groups, {
+          id: `g${Date.now().toString(36)}`,
+          x: minX,
+          y: minY,
+          w: maxX - minX,
+          h: maxY - minY,
+          title: `${placed.length} 个泡泡`,
+        }])
+        setPicked(new Set())
+        setNotice('圈好了，标题可以直接改')
+      }, [graph.placed, groups, notes, picked, saveCanvas, selected])
+
+      const beginDrag = useCallback((event, kind, id, x, y) => {
         if (event.button !== 0) return
         event.stopPropagation()
-        dragRef.current = { id: item.node.id, px: event.clientX, py: event.clientY, x: item.x, y: item.y }
-      }
+        dragRef.current = { kind, id, px: event.clientX, py: event.clientY, x, y }
+      }, [])
 
-      const onNodePointerMove = (event) => {
+      const moveDrag = useCallback((event) => {
         const drag = dragRef.current
         if (drag === null) return
-        const step = 8
-        const nextX = Math.round((drag.x + (event.clientX - drag.px) / scale) / step) * step
-        const nextY = Math.round((drag.y + (event.clientY - drag.py) / scale) / step) * step
-        setDragPos((prev) => ({ ...prev, [drag.id]: { x: Math.max(0, nextX), y: Math.max(0, nextY) } }))
-      }
+        const step = drag.kind === 'node' ? 8 : 4
+        const nextX = Math.max(0, Math.round((drag.x + (event.clientX - drag.px) / scale) / step) * step)
+        const nextY = Math.max(0, Math.round((drag.y + (event.clientY - drag.py) / scale) / step) * step)
+        if (drag.kind === 'node') {
+          setDragPos((prev) => ({ ...prev, [drag.id]: { x: nextX, y: nextY } }))
+          return
+        }
+        if (drag.kind === 'note') {
+          setCanvasDraft({ notes: notes.map((note) => (note.id === drag.id ? { ...note, x: nextX, y: nextY } : note)), groups })
+          return
+        }
+        setCanvasDraft({ notes, groups: groups.map((group) => (group.id === drag.id ? { ...group, x: nextX, y: nextY } : group)) })
+      }, [groups, notes, scale])
 
-      const onNodePointerUp = () => {
+      const endDrag = useCallback(() => {
         const drag = dragRef.current
         if (drag === null) return
         dragRef.current = null
-        const moved = dragPos[drag.id]
-        if (moved !== undefined) savePositions({ [drag.id]: moved })
-      }
+        if (drag.kind === 'node') {
+          const moved = dragPos[drag.id]
+          if (moved !== undefined) savePositions({ [drag.id]: moved })
+          return
+        }
+        saveCanvas(notes, groups)
+      }, [dragPos, groups, notes, saveCanvas, savePositions])
+
+      const onNodePointerDown = (event, item) => beginDrag(event, 'node', item.node.id, item.x, item.y)
 
       const selectedNode = selected === null ? null : (doc?.nodes ?? []).find((node) => node.id === selected) ?? null
       const hoverNode = hoverId === null ? null : (doc?.nodes ?? []).find((node) => node.id === hoverId) ?? null
@@ -759,6 +894,8 @@ window.__ModuleLoader__.load({
             onClick: () => setScale(1),
             title: '复位到 100%',
           }, `${Math.round(scale * 100)}%`),
+          h('button', { style: styles.iconBtn, onClick: addNote, title: '在画布上贴一张便签' }, '＋便签'),
+          h('button', { style: styles.iconBtn, onClick: groupPicked, title: '把选中的泡泡圈成一组（Shift 点选多个）' }, '▦ 成组'),
           h('button', { style: styles.iconBtn, onClick: () => { setDoc(null); setError(null); load(() => true) }, title: '刷新' }, '⟳'),
         ),
         pending === null
@@ -791,6 +928,68 @@ window.__ModuleLoader__.load({
                 h(
                   'div',
                   { style: { ...styles.inner, width: graph.width, height: graph.height, transform: `scale(${scale})`, transformOrigin: 'top left' } },
+                groups.map((group) => h('div', {
+                  key: group.id,
+                  style: { ...styles.group, left: group.x, top: group.y, width: group.w, height: group.h },
+                },
+                  h(
+                    'div',
+                    {
+                      style: styles.groupHead,
+                      onPointerDown: (event) => beginDrag(event, 'group', group.id, group.x, group.y),
+                      onPointerMove: moveDrag,
+                      onPointerUp: endDrag,
+                      onPointerCancel: endDrag,
+                    },
+                    h('input', {
+                      value: group.title,
+                      placeholder: '组名',
+                      style: styles.groupTitle,
+                      onPointerDown: (event) => event.stopPropagation(),
+                      onChange: (event) => setCanvasDraft({
+                        notes,
+                        groups: groups.map((item) => (item.id === group.id ? { ...item, title: event.target.value } : item)),
+                      }),
+                      onBlur: () => saveCanvas(notes, groups),
+                    }),
+                    h('button', {
+                      style: styles.iconBtn,
+                      title: '删掉这个组（泡泡不受影响）',
+                      onClick: () => saveCanvas(notes, groups.filter((item) => item.id !== group.id)),
+                    }, '×'),
+                  ),
+                )),
+                notes.map((note) => h('div', {
+                  key: note.id,
+                  style: { ...styles.note, left: note.x, top: note.y, width: note.w, height: note.h },
+                },
+                  h(
+                    'div',
+                    {
+                      style: styles.noteHead,
+                      onPointerDown: (event) => beginDrag(event, 'note', note.id, note.x, note.y),
+                      onPointerMove: moveDrag,
+                      onPointerUp: endDrag,
+                      onPointerCancel: endDrag,
+                    },
+                    h('span', { style: styles.noteGrip }, '⋮⋮'),
+                    h('button', {
+                      style: styles.iconBtn,
+                      title: '删掉便签',
+                      onClick: () => saveCanvas(notes.filter((item) => item.id !== note.id), groups),
+                    }, '×'),
+                  ),
+                  h('textarea', {
+                    value: note.text,
+                    placeholder: '写点什么…',
+                    style: styles.noteBody,
+                    onChange: (event) => setCanvasDraft({
+                      notes: notes.map((item) => (item.id === note.id ? { ...item, text: event.target.value } : item)),
+                      groups,
+                    }),
+                    onBlur: () => saveCanvas(notes, groups),
+                  }),
+                )),
                 h(
                   'svg',
                   { width: graph.width, height: graph.height, style: { position: 'absolute', left: 0, top: 0, pointerEvents: 'none' } },
@@ -830,17 +1029,29 @@ window.__ModuleLoader__.load({
                       top: item.y,
                       ...(item.node.kind === 'side' ? styles.nodeSide : {}),
                       ...(selected === item.node.id ? styles.nodeActive : {}),
+                      ...(picked.has(item.node.id) ? styles.nodePicked : {}),
                       ...(hoverId === item.node.id ? styles.nodeHover : {}),
                     },
-                    title: `${item.node.title}\n（拖动可摆位置 · 双击看原文）`,
-                    onClick: () => setSelected(item.node.id),
+                    title: `${item.node.title}\n（拖动可摆位置 · 双击看原文 · Shift 点选来成组）`,
+                    onClick: (event) => {
+                      if (event.shiftKey) {
+                        setPicked((prev) => {
+                          const next = new Set(prev)
+                          if (next.has(item.node.id)) next.delete(item.node.id)
+                          else next.add(item.node.id)
+                          return next
+                        })
+                        return
+                      }
+                      setSelected(item.node.id)
+                    },
                     onDoubleClick: () => pick(item.node),
                     onMouseEnter: () => openHover(item.node),
                     onMouseLeave: closeHover,
                     onPointerDown: (event) => onNodePointerDown(event, item),
-                    onPointerMove: onNodePointerMove,
-                    onPointerUp: onNodePointerUp,
-                    onPointerCancel: onNodePointerUp,
+                    onPointerMove: moveDrag,
+                    onPointerUp: endDrag,
+                    onPointerCancel: endDrag,
                   },
                   h('span', { style: styles.emoji }, emojiOf(item.node)),
                   h(

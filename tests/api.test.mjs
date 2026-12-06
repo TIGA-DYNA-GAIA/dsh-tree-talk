@@ -111,6 +111,29 @@ test('POST /edges 保存连线状态；不认识的形态一律 400', async () =
   })
 })
 
+test('POST /canvas 存便签与分组框；形状不对 400', async () => {
+  await withHome(async () => {
+    const ok = fakeResponse()
+    await handler(streamRequest(`${API_PREFIX}/canvas`, {
+      sessionId: 's-canvas',
+      notes: [{ id: 'n1', x: 8, y: 16, w: 200, h: 80, text: '记得回来看这条' }],
+      groups: [{ id: 'g1', x: 0, y: 0, w: 320, h: 200, title: '一组' }],
+    }), ok)
+    assert.equal(ok.out.status, 200)
+    assert.equal(JSON.parse(ok.out.body).notes, 1)
+
+    const read = fakeResponse()
+    await handler({ method: 'GET', url: `${API_PREFIX}/session/s-canvas` }, read)
+    const body = JSON.parse(read.out.body)
+    assert.equal(body.notes[0].text, '记得回来看这条')
+    assert.equal(body.groups[0].title, '一组')
+
+    const bad = fakeResponse()
+    await handler(streamRequest(`${API_PREFIX}/canvas`, { sessionId: 's-canvas', notes: [{ id: 'n2' }], groups: [] }), bad)
+    assert.equal(bad.out.status, 400)
+  })
+})
+
 test('改了连线之后，GET 会话会带上 stale 标记', async () => {
   await withHome(async () => {
     const { upstreamFingerprint } = await import('../lib/stale.js')

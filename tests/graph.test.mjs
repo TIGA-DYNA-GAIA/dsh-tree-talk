@@ -67,6 +67,20 @@ test('面板把树画成图：节点、emoji、连线都在', () => {
   assert.match(html, /stroke-dasharray/, '旁支用虚线')
 })
 
+test('便签与分组框会画在画布上', () => {
+  const Panel = components()['conversation.view']
+  const html = renderToStaticMarkup(React.createElement(Panel, {
+    sessionId: 'session-x',
+    initialDoc: {
+      ...doc,
+      notes: [{ id: 'n1', x: 8, y: 8, w: 180, h: 80, text: '记住这条线' }],
+      groups: [{ id: 'g1', x: 0, y: 0, w: 100, h: 60, title: '第一组' }],
+    },
+  }))
+  assert.match(html, /记住这条线/, '便签正文要渲染出来')
+  assert.match(html, /第一组/, '分组标题要渲染出来')
+})
+
 test('没有节点时给空状态，不画空图', () => {
   const Panel = components()['conversation.view']
   const html = renderToStaticMarkup(React.createElement(Panel, { sessionId: 'session-x', initialDoc: { nodes: [] } }))
