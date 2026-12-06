@@ -1576,6 +1576,28 @@ window.__ModuleLoader__.load({
 
       const selectedNode = selected === null ? null : (doc?.nodes ?? []).find((node) => node.id === selected) ?? null
       const hiddenCount = useMemo(() => (doc?.nodes ?? []).filter((node) => node.hidden === true).length, [doc])
+      const staleCount = useMemo(() => (doc?.nodes ?? []).filter((node) => node.stale === true).length, [doc])
+
+      /** 重新标定上下文基线：连线折腾过之后，把 stale 清成「以现在为准」。 */
+      const rebuildStale = useCallback(async () => {
+        try {
+          const response = await fetch(`${API_ROOT}/stale/rebuild`, {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ sessionId }),
+          })
+          const data = await response.json().catch(() => ({}))
+          if (!response.ok) {
+            setNotice(`标定失败：${data?.error ?? data?.message ?? `HTTP ${response.status}`}`)
+            return
+          }
+          setDoc(data)
+          setNotice(`已按现在的连线重新标定 ${data.rebuilt ?? 0} 个泡泡`)
+        } catch (failure) {
+          setNotice(`标定失败：${String(failure?.message ?? failure)}`)
+        }
+      }, [sessionId])
 
       /** 把藏起来的全部放出来。 */
       const showAllHidden = useCallback(async () => {
@@ -1775,6 +1797,16 @@ window.__ModuleLoader__.load({
             h('div', { style: styles.previewHead },
               `${cost.measured}/${cost.total} 个泡泡有代价数据 · 合计 ${formatDuration(cost.durationMs) || '—'} · `
               + `${cost.tools} 次工具 · 平均 ${formatDuration(cost.averageMs) || '—'}/回合`),
+            staleCount > 0
+              ? h('div', { style: styles.costRow },
+                h('span', { style: styles.costMeta }, `${staleCount} 个泡泡的上下文基线过时了`),
+                h('button', {
+                  style: styles.continueBtn,
+                  title: '把这些泡泡的上下文基线重置成现在的连线状态',
+                  onClick: rebuildStale,
+                }, '重新标定'),
+              )
+              : null,
             cost.top.length === 0
               ? h('div', { style: styles.muted }, '还没有代价数据（从这一版之后的新回合才开始记）')
               : cost.top.map((item) => h(

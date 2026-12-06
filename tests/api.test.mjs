@@ -175,6 +175,34 @@ test('GET /events 订阅后，写树立刻推给订阅者（SSE）', async () =>
   })
 })
 
+test('POST /stale/rebuild：按现在的连线重标基线，stale 清零', async () => {
+  await withHome(async () => {
+    const { upstreamFingerprint } = await import('../lib/stale.js')
+    const base = {
+      ...emptyDoc('s-rebuild'),
+      nodes: [
+        { id: 't1', parentId: null, turn: 1, title: '根', summary: '根结论', brief: '' },
+        { id: 't2', parentId: 't1', turn: 2, title: '二', summary: '二结论', brief: '' },
+      ],
+      edgeKinds: { 't1->t2': 'dashed' },
+    }
+    // 故意用「全实线」时的指纹当基线，让 t2 变 stale
+    const staleDoc = { ...base, nodes: base.nodes.map((node) => ({ ...node, contextFp: upstreamFingerprint({ ...base, edgeKinds: {} }, node.id) })) }
+    await writeTree(staleDoc)
+
+    const before = fakeResponse()
+    await handler({ method: 'GET', url: `${API_PREFIX}/session/s-rebuild`, headers: {} }, before)
+    assert.equal(JSON.parse(before.out.body).nodes.find((node) => node.id === 't2').stale, true, '先确认它是 stale')
+
+    const res = fakeResponse()
+    await handler(streamRequest(`${API_PREFIX}/stale/rebuild`, { sessionId: 's-rebuild' }), res)
+    assert.equal(res.out.status, 200)
+    const body = JSON.parse(res.out.body)
+    assert.equal(body.rebuilt, 1, '报告修了几个')
+    assert.equal(body.nodes.some((node) => node.stale === true), false, '重标之后没有 stale')
+  })
+})
+
 test('POST /nodes/verdict：标成立/存疑/清空，非法值 400', async () => {
   await withHome(async () => {
     await writeTree({ ...emptyDoc('s-verdict'), nodes: [{ id: 't1', parentId: null, turn: 1, title: '问', summary: '答', brief: '' }] })

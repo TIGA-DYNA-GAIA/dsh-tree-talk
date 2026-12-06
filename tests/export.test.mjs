@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { buildNote, planExport, toTreeRows, selectSubtree, assembleNote } from '../lib/export.js'
+import { buildNote, planExport, toTreeRows, selectSubtree, assembleNote, collectTodos } from '../lib/export.js'
 
 const nodes = [
   { id: 't1', parentId: null, turn: 1, kind: 'main', title: '问一', summary: '答一。' },
@@ -108,7 +108,34 @@ test('人标的可信度写进笔记：〔成立〕/〔存疑〕', () => {
   assert.doesNotMatch(markdown, /答三。\*\* 〔/)
 })
 
-test('why 节点在导出里标「追问依据」，和画布发散区分开', () => {
+test('回头看清单：存疑与上游已变的进 ## 待解决，隐藏的不进', () => {
+  const nodes = [
+    { id: 'a', parentId: null, turn: 1, title: '问一', summary: '答一。', brief: '', verdict: 'shaky' },
+    { id: 'b', parentId: 'a', turn: 2, title: '问二', summary: '答二。', brief: '' },
+    { id: 'h', parentId: 'a', turn: 3, title: '藏起来', summary: '藏着', brief: '', verdict: 'shaky', hidden: true },
+  ]
+  const todos = collectTodos(nodes, new Set(['b']))
+  assert.equal(todos.length, 2)
+  assert.match(todos[0], /^存疑：「答一。」需要验证/)
+  assert.match(todos[1], /^上下文已变：「答二。」/)
+
+  const markdown = assembleNote({
+    nodes,
+    qas: [],
+    todos,
+    title: '待办导出',
+    category: '电源设计',
+    summary: 's',
+    source: 'DSH',
+    path: 'p',
+    date: '2026-12-06',
+  })
+  assert.match(markdown, /## 待解决 \/ 待验证/)
+  assert.match(markdown, /- \[ \] 存疑：「答一。」需要验证/)
+  assert.doesNotMatch(markdown, /藏着/)
+})
+
+test('为什么节点在导出里标「追问依据」，和画布发散区分开', () => {
   const nodes = [
     { id: 'a', parentId: null, turn: 1, title: '问一', summary: '答一。', brief: '' },
     { id: 'w1', parentId: 'a', turn: null, kind: 'why', title: '为什么', summary: '依据有几条。', brief: '', answer: 'x' },
