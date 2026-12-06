@@ -1,6 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { KIND, backToTrunk, commitTurn, depthOf, emptyTree, humanTextOf, nodesFromEvents, parentFor, textOfMessage, titleOf } from '../lib/tree.js'
+import {
+  KIND, backToTrunk, commitTurn, depthOf, emptyTree, humanTextOf, nodesFromEvents,
+  parentFor, summaryOf, textOfMessage, titleOf,
+} from '../lib/tree.js'
 
 test('humanTextOf 跳过注入的上下文，取人真正敲的那段', () => {
   const message = {
@@ -27,6 +30,14 @@ test('titleOf 去掉 markdown 并截断', () => {
   assert.equal(titleOf('   '), '（未命名提问）')
 })
 
+test('summaryOf 取回答第一句、去标记', () => {
+  assert.equal(summaryOf('## 结论\n\n先筛管子是为了建立基线。后面才好对比。'), '先筛管子是为了建立基线。')
+  assert.equal(summaryOf('- **重点**：RCD 吸收必须先焊。'), '重点：RCD 吸收必须先焊。')
+  assert.equal(summaryOf('[链接](https://x.y) 到手了'), '链接 到手了')
+  assert.equal(summaryOf(''), '')
+  assert.ok(summaryOf('一'.repeat(80)).endsWith('…'))
+})
+
 test('textOfMessage 只收 text block', () => {
   const message = { role: 'user', content: [{ type: 'text', text: '问一句' }, { type: 'image' }, { type: 'text', text: '再问' }] }
   assert.equal(textOfMessage(message), '问一句\n再问')
@@ -44,6 +55,11 @@ test('主干：父子串联，游标随之前进', () => {
   assert.equal(tree.nodes[1].kind, KIND.MAIN)
 })
 
+test('commitTurn 把 summary 一起存下来', () => {
+  const tree = commitTurn(emptyTree(), { id: 't1', turn: 1, userSeq: 1, assistantSeq: 2, text: '问', summary: '答的第一句。' })
+  assert.equal(tree.nodes[0].summary, '答的第一句。')
+})
+
 test('旁支：挂当前焦点，不推进主干；主干继续挂主干', () => {
   let tree = emptyTree()
   tree = commitTurn(tree, { id: 't1', turn: 1, userSeq: 1, assistantSeq: 2, text: '一' })
@@ -52,10 +68,8 @@ test('旁支：挂当前焦点，不推进主干；主干继续挂主干', () =>
   assert.equal(tree.nodes[2].parentId, 't2')
   assert.equal(tree.trunkCursor, 't2')
   assert.equal(tree.focus, 's1')
-  // 旁支里继续追问：嵌套在旁支下
   tree = commitTurn(tree, { id: 's2', kind: KIND.SIDE, turn: 4, userSeq: 7, assistantSeq: 8, text: '再插一句' })
   assert.equal(tree.nodes[3].parentId, 's1')
-  // 回主线后，新问题挂回主干
   tree = backToTrunk(tree)
   assert.equal(parentFor(tree, KIND.MAIN), 't2')
   tree = commitTurn(tree, { id: 't3', turn: 5, userSeq: 9, assistantSeq: 10, text: '主线继续' })
@@ -75,7 +89,7 @@ test('nodesFromEvents 只认正常完成的回合', () => {
   const events = [
     { type: 'turn/start', seq: 1, data: { turn: 1 } },
     { type: 'user/message', seq: 2, data: { role: 'user', content: [{ type: 'text', text: '问题一' }] } },
-    { type: 'assistant/message', seq: 3, data: { turn: 1, message: { role: 'assistant', content: [] } } },
+    { type: 'assistant/message', seq: 3, data: { turn: 1, message: { role: 'assistant', content: [{ type: 'text', text: '答案一。' }] } } },
     { type: 'turn/end', seq: 4, data: { turn: 1, reason: { kind: 'completed' } } },
     { type: 'user/message', seq: 5, data: { role: 'user', content: [{ type: 'text', text: '被打断的问题' }] } },
     { type: 'assistant/message', seq: 6, data: { turn: 2 } },
@@ -86,8 +100,23 @@ test('nodesFromEvents 只认正常完成的回合', () => {
   assert.equal(tree.nodes.length, 1)
   assert.equal(tree.nodes[0].id, 't1')
   assert.equal(tree.nodes[0].title, '问题一')
+  assert.equal(tree.nodes[0].summary, '答案一。')
   assert.equal(tree.nodes[0].userSeq, 2)
   assert.equal(tree.nodes[0].assistantSeq, 3)
+})
+
+test('nodesFromEvents 跳过只有注入上下文的回合', () => {
+  const events = [
+    { type: 'user/message', seq: 1, data: { content: [{ type: 'text', text: 'Time sampled while preparing turn 1' }] } },
+    { type: 'assistant/message', seq: 2, data: { turn: 1 } },
+    { type: 'turn/end', seq: 3, data: { turn: 1, reason: { kind: 'completed' } } },
+    { type: 'user/message', seq: 4, data: { content: [{ type: 'text', text: '真正的问题' }] } },
+    { type: 'assistant/message', seq: 5, data: { turn: 2, message: { content: [{ type: 'text', text: '真正的回答。' }] } } },
+    { type: 'turn/end', seq: 6, data: { turn: 2, reason: { kind: 'completed' } } },
+  ]
+  const { tree } = nodesFromEvents(events)
+  assert.equal(tree.nodes.length, 1)
+  assert.equal(tree.nodes[0].title, '真正的问题')
 })
 
 test('nodesFromEvents 可以接着已有树继续长', () => {

@@ -1,0 +1,76 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { createRequire } from 'node:module'
+import React from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+
+const require = createRequire(import.meta.url)
+
+let loaded = null
+globalThis.window = {
+  __ModuleLoader__: {
+    load(definition) {
+      loaded = definition
+    },
+  },
+}
+
+await import('../client.js')
+assert.ok(loaded, 'client.js 应该调用 window.__ModuleLoader__.load')
+
+const mod = loaded.factory((name) => (name === 'react' ? React : require(name)))
+
+function components() {
+  const captured = {}
+  const services = {
+    sidebarRightTabs: { register: () => () => {} },
+    sidebarRight: { openTab: () => {} },
+  }
+  const fakeCtx = {
+    inject(_deps, callback) {
+      return callback({ get: (name) => services[name] })
+    },
+    slots: {
+      inject(_name, factory) {
+        return factory()
+      },
+      register(definition, Component) {
+        captured[definition.name] = Component
+        return () => {}
+      },
+    },
+  }
+  mod.apply(fakeCtx)
+  return captured
+}
+
+const doc = {
+  nodes: [
+    { id: 't1', parentId: null, turn: 1, kind: 'main', title: '第一个问题', summary: '第一句结论。' },
+    { id: 't2', parentId: 't1', turn: 2, kind: 'main', title: '第二个问题', summary: '第二句结论。' },
+    { id: 's1', parentId: 't2', turn: 3, kind: 'side', title: '旁支问题', summary: '旁支结论。' },
+  ],
+}
+
+test('面板把树画成图：节点、emoji、连线都在', () => {
+  const Panel = components()['sidebar.right.pane.tab']
+  assert.equal(typeof Panel, 'function')
+
+  const html = renderToStaticMarkup(React.createElement(Panel, { sessionId: 'session-x', initialDoc: doc }))
+
+  assert.match(html, /🌱/, '根节点用发芽')
+  assert.match(html, /🌿/, '主干节点有叶子')
+  assert.match(html, /🍃/, '旁支节点有叶子')
+  assert.match(html, /第一句结论。/)
+  assert.match(html, /旁支结论。/)
+  assert.match(html, /<svg/, '应该有一层 SVG 画连线')
+  assert.equal((html.match(/<path/g) ?? []).length, 2, '两条边各一条 path')
+  assert.match(html, /stroke-dasharray/, '旁支用虚线')
+})
+
+test('没有节点时给空状态，不画空图', () => {
+  const Panel = components()['sidebar.right.pane.tab']
+  const html = renderToStaticMarkup(React.createElement(Panel, { sessionId: 'session-x', initialDoc: { nodes: [] } }))
+  assert.match(html, /问一个问题，根就开始长/)
+  assert.doesNotMatch(html, /<svg/)
+})
