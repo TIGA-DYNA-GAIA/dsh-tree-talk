@@ -70,6 +70,31 @@ test('文件名里已经带 .md 时不再叠一层', async () => {
   assert.equal(cleanFileName('提示词已更新：TreeTalk 插件开发提示词.md'), '提示词已更新：TreeTalk 插件开发提示词.md')
 })
 
+test('导出会标出来源：画布生成打标记、隐藏的不导、引用关系单列一段', () => {
+  const mixed = [
+    { id: 'a', parentId: null, title: '问一', summary: '答一。', brief: '', turn: 1 },
+    { id: 'f', parentId: 'a', turn: null, kind: 'fanout', source: 'canvas', title: '画布问', summary: '画布答。', brief: '', extraParents: ['x'] },
+    { id: 'x', parentId: null, title: '旁支问', summary: '旁支答。', brief: '', turn: 2 },
+    { id: 'h', parentId: 'a', title: '藏起来的', summary: '不该出现', brief: '', turn: 3, hidden: true },
+  ]
+  const markdown = assembleNote({
+    nodes: mixed,
+    qas: [],
+    title: '来源测试',
+    category: '电源设计',
+    summary: '一句话',
+    source: 'DSH 会话',
+    path: '某目录',
+    date: '2026-12-06',
+  })
+  assert.match(markdown, /- \*\*画布答。\*\* 〈画布生成〉/, '画布生成的节点要打标记')
+  assert.match(markdown, /- \*\*答一。\*\*(?!.*〈)/, '会话回合不打标记')
+  assert.doesNotMatch(markdown, /不该出现/, '隐藏的节点不导出')
+  assert.match(markdown, /构成：会话回合 2 个 · 画布生成 1 个/)
+  assert.match(markdown, /## 引用关系/)
+  assert.match(markdown, /⇢ 《旁支答。》 进入了 《画布答。》 的上下文/)
+})
+
 test('assembleNote 把分类、标题、树都写进笔记', () => {
   const markdown = assembleNote({
     nodes,
