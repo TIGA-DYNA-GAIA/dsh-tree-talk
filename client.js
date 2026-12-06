@@ -1316,6 +1316,30 @@ window.__ModuleLoader__.load({
         }
       }, [exporter, runExport])
 
+      /** 画布节点重新生成：按现在的引用重问一次。 */
+      const regenerateNode = useCallback(async (node) => {
+        try {
+          const built = composeContext(doc, node.id, edgeDraft)
+          setNotice('正在按现在的引用重问…')
+          const response = await fetch(`${API_ROOT}/nodes/regenerate`, {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ sessionId, nodeId: node.id, contextText: built.text }),
+          })
+          const data = await response.json().catch(() => ({}))
+          if (!response.ok) {
+            setNotice(`重问失败：${data?.message ?? data?.error ?? `HTTP ${response.status}`}`)
+            return
+          }
+          setDoc(data)
+          setTurn(null)
+          setNotice('已按现在的引用重新生成，旧答案留在版本里')
+        } catch (failure) {
+          setNotice(`重问失败：${String(failure?.message ?? failure)}`)
+        }
+      }, [doc, edgeDraft, sessionId])
+
       /** 隐藏/取消隐藏：会话回合不能删，只能藏。 */
       const toggleHidden = useCallback(async (node) => {
         try {
@@ -1952,6 +1976,13 @@ window.__ModuleLoader__.load({
                   title: '删掉这颗画布节点（它的子孙要先处理）',
                   onClick: () => deleteNode(selectedNode),
                 }, '🗑 删掉'),
+              typeof selectedNode.turn !== 'number'
+                ? h('button', {
+                  style: styles.continueBtn,
+                  title: '按现在的引用支线重新问一次；旧答案会留档',
+                  onClick: () => regenerateNode(selectedNode),
+                }, '↻ 重新生成')
+                : null,
             ),
             h('div', { style: { opacity: 0.5, fontSize: 11 } },
               [

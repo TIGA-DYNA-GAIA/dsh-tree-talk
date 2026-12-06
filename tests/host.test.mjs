@@ -232,6 +232,31 @@ test('插件在回合中途被重载：只收到 turn/end，也要靠日志把�
   })
 })
 
+test('浏览器改过的树，不会被下一次回合提交覆盖（Host 缓存要同步）', async () => {
+  await withHome(async (home) => {
+    const { ctx, live, emit } = fakeCtx()
+    const events = [...timedTurn(1, '第一问', '第一答。')]
+    const session = { id: 'session-race', snapshotEvents: () => events }
+    live.set('session-race', session)
+    for (const event of events) emit(session, event)
+    await waitFor(async () => (await readTree('session-race', home)).nodes.length === 1)
+
+    // 通过 HTTP 把 t1 藏起来（走的是 API 写盘，Host 内存里的缓存要跟着更新）
+    const hide = fakeResponse()
+    await ctx.route.handler(postReq('/tree-talk/api/nodes/hide', { sessionId: 'session-race', nodeId: 't1', hidden: true }), hide)
+    assert.equal(hide.out.status, 200)
+
+    // 再来一个回合：Host 会用自己的缓存整份写盘
+    events.push(...timedTurn(2, '第二问', '第二答。', 9000))
+    for (const event of events.slice(-5)) emit(session, event)
+    await waitFor(async () => (await readTree('session-race', home)).nodes.length === 2)
+
+    const doc = await readTree('session-race', home)
+    assert.equal(doc.nodes.length, 2)
+    assert.equal(doc.nodes.find((node) => node.id === 't1').hidden, true, 'HTTP 那边设的隐藏不能被回合提交冲掉')
+  })
+})
+
 test('多选发散：用 llm 生成答案，落成画布节点（不占会话回合）', async () => {
   await withHome(async (home) => {
     const prompts = []

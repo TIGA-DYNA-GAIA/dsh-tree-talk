@@ -175,6 +175,55 @@ test('GET /events 订阅后，写树立刻推给订阅者（SSE）', async () =>
   })
 })
 
+test('POST /nodes/regenerate：画布节点原地重写、旧答案留档、会话回合拒绝', async () => {
+  await withHome(async () => {
+    await writeTree({
+      ...emptyDoc('s-regen'),
+      nodes: [
+        { id: 't1', parentId: null, turn: 1, title: '会话回合', summary: '根结论', brief: '' },
+        {
+          id: 'f1',
+          parentId: 't1',
+          turn: null,
+          kind: 'fanout',
+          title: '画布问题',
+          summary: '旧结论',
+          answer: '旧的答案。',
+          brief: '',
+          regeneratedAt: 111,
+        },
+      ],
+    })
+    const custom = makeApiHandler({
+      fanout: async (_session, input) => ({ answer: `新答案（读到 ${input.contextText.length} 字上下文）`, question: input.question }),
+    })
+
+    const res = fakeResponse()
+    await custom(streamRequest(`${API_PREFIX}/nodes/regenerate`, {
+      sessionId: 's-regen',
+      nodeId: 'f1',
+      contextText: '上下文正文',
+    }), res)
+    assert.equal(res.out.status, 200)
+    const node = JSON.parse(res.out.body).nodes.find((item) => item.id === 'f1')
+    assert.match(node.answer, /^新答案/, '答案被替换')
+    assert.equal(node.versions.length, 1, '旧答案进了版本')
+    assert.equal(node.versions[0].answer, '旧的答案。')
+    assert.ok(node.regeneratedAt > 111, '记录重新生成时间')
+    assert.equal(typeof node.contextFp, 'string', '重写后要重置指纹，橙点才会消失')
+
+    const sessionNode = fakeResponse()
+    await custom(streamRequest(`${API_PREFIX}/nodes/regenerate`, { sessionId: 's-regen', nodeId: 't1' }), sessionNode)
+    assert.equal(sessionNode.out.status, 400)
+    assert.equal(JSON.parse(sessionNode.out.body).error, 'session-node')
+
+    const broken = makeApiHandler({ fanout: async () => ({ error: 'empty-output' }) })
+    const fail = fakeResponse()
+    await broken(streamRequest(`${API_PREFIX}/nodes/regenerate`, { sessionId: 's-regen', nodeId: 'f1' }), fail)
+    assert.equal(fail.out.status, 502)
+  })
+})
+
 test('POST /nodes：画布节点可删（并清掉对它的引用），会话回合只能藏', async () => {
   await withHome(async () => {
     await writeTree({

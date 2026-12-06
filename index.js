@@ -424,6 +424,8 @@ export function apply(ctx) {
       refine: (session) => refineMissing(session, 2),
       suggest: suggestMeta,
       fanout,
+      // 浏览器那边改了树，把 Host 的内存缓存同步过去，免得下次回合提交覆盖它
+      onWrote: (sessionId, doc) => { docs.set(sessionId, Promise.resolve(doc)) },
       storage: () => (domainStore === null ? 'json' : 'json+domain'),
     }),
   }))
