@@ -47,6 +47,17 @@ test('不是 GET 就 405', async () => {
   assert.equal(res.out.status, 405)
 })
 
+test('会话 id 里带斜杠也能读（完整 id 的 %2F）', async () => {
+  await withHome(async () => {
+    const id = '--D-OneDrive-ws--/session-abc'
+    await writeTree({ ...emptyDoc(id), nodes: [{ id: 't1', parentId: null, title: '问' }] })
+    const res = fakeResponse()
+    await handler({ method: 'GET', url: `${API_PREFIX}/session/${encodeURIComponent(id)}` }, res)
+    assert.equal(res.out.status, 200)
+    assert.equal(JSON.parse(res.out.body).sessionId, id)
+  })
+})
+
 test('别的路径 404', async () => {
   const res = fakeResponse()
   await handler({ method: 'GET', url: `${API_PREFIX}/nope` }, res)

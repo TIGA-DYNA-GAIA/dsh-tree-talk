@@ -291,9 +291,10 @@ window.__ModuleLoader__.load({
 
       const load = useCallback(async (alive) => {
         if (!sessionId) return
+        const url = `${API}${encodeURIComponent(sessionId)}`
         try {
-          const response = await fetch(`${API}${encodeURIComponent(sessionId)}`, { credentials: 'same-origin' })
-          if (!response.ok) throw new Error(`HTTP ${response.status}`)
+          const response = await fetch(url, { credentials: 'same-origin' })
+          if (!response.ok) throw new Error(`HTTP ${response.status} · ${url}`)
           const json = await response.json()
           if (alive()) {
             setDoc(json)
@@ -302,7 +303,12 @@ window.__ModuleLoader__.load({
         } catch (failure) {
           if (alive()) {
             const message = String(failure?.message ?? failure)
-            setError(message.includes('404') ? 'Host 端还没加载（重启 DSH 后生效）' : message)
+            // 404 只有一种合理解释：Host 半没挂上这条路由。把地址也带上，别只给个状态码。
+            setError(
+              message.includes('HTTP 404')
+                ? `404 打不到 Host 路由：${url}\n插件 Host 半没加载（重启 DSH 后生效）`
+                : message,
+            )
           }
         }
       }, [sessionId])
