@@ -27,6 +27,9 @@
 | 引用另一支（树 → 图） | 祖先链之外还能把别的支线拉进上下文，防环 | `/refs` + `tests/context.test.mjs`（⇢ 渲染、引用祖先不重复）、`tests/api.test.mjs`（cycle 400） |
 | 画布原生节点（发散 / 为什么）+ 重新生成 | 不占会话回合的节点，可删、可重生成（旧答案留档、重置指纹） | `/fanout`、`/nodes/regenerate`、`/nodes/delete` 的测试 |
 | 多会话浏览 | 下拉切到任意会话的树（只读） | `/sessions` + `tests/api.test.mjs`；SSR 断言无列表时不渲染下拉 |
+| 跨会话搜索 | 在所有树里找泡泡，点结果跳过去并选中 | `lib/search.js` + `tests/search.test.mjs`（6 条）+ `/search` 接口测试 |
+| 导出带「待解决 / 待验证」 | 存疑的、上游已变的自动进清单 | `collectTodos()` + `tests/export.test.mjs` |
+| 重新标定上下文基线 | 连线折腾过后把 stale 清零，以现在为准 | `/stale/rebuild` + `tests/api.test.mjs`（真机清掉 18 个） |
 | 导出到 Obsidian（范围/分类/建议/追加/来源标注） | 四轴路由、只列库里真实目录、模型只能「提议」新分类 | `tests/export.test.mjs`、`tests/append.test.mjs`、`tests/api.test.mjs` |
 
 ### 三、基础设施
@@ -41,12 +44,18 @@
 
 ## 数字
 
-- 源码 **32 个文件 / 6917 行**（client 2180、lib 1721、tests 2032、scripts 607、index 377）
-- **137** 个单元/集成用例（14 个测试文件）
+- 源码 **34 个文件 / 7225 行**（client 约 2300、lib 约 1800、tests 约 2100、scripts 约 610、index 377）
+- **146** 个单元/集成用例（15 个测试文件）
 - **14** 项真机验收（`scripts/acceptance.mjs`，含 SSE 与可选模型生成）
 - **6** 项安装自检（`scripts/check-install.mjs`：临时目录克隆后真的 import Host/Client 半）
 - **1** 项市场索引校验（`scripts/check-market.mjs`）
 - DSH 版本 `0.2.2-rc.5`，market 索引声明 `>=0.2.2-rc.3` ✓
+
+## 上游（ThoughtDAG）最近在做什么
+
+截至 2026-12-05（`pushed_at`），它最新两个提交都在做「**每条提问单独控制思考强度**」：
+`9b0651d` 给每个节点加了一个 brain 控件（默认 / 关 / 模型自带的档位），`8f0576b` 修各家 API 的传递方式。
+这一层在 DSH 里由会话的模型设置负责，**不做**——同一个会话里同一模型，硬塞一个 per-node 的思考强度只会和 DSH 自己的模型选择打架。
 
 ## 已知限制（没做，或者做不到）
 
