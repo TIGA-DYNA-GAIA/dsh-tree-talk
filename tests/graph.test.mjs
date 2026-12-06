@@ -91,6 +91,19 @@ test('便签拖到树范围之外，画布也要盖住它', () => {
   assert.match(html, /很远的便签/)
 })
 
+test('隐藏的泡泡不画在树上', () => {
+  const Panel = components()['conversation.view']
+  const html = renderToStaticMarkup(React.createElement(Panel, {
+    sessionId: 'session-x',
+    initialDoc: {
+      ...doc,
+      nodes: doc.nodes.map((node) => (node.id === 't2' ? { ...node, hidden: true } : node)),
+    },
+  }))
+  assert.doesNotMatch(html, /第二个问题/, '藏起来的泡泡不渲染')
+  assert.match(html, /第一个问题/, '其它泡泡照旧')
+})
+
 test('没有节点时给空状态，不画空图', () => {
   const Panel = components()['conversation.view']
   const html = renderToStaticMarkup(React.createElement(Panel, { sessionId: 'session-x', initialDoc: { nodes: [] } }))

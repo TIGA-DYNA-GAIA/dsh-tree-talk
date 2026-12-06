@@ -175,6 +175,52 @@ test('GET /events 订阅后，写树立刻推给订阅者（SSE）', async () =>
   })
 })
 
+test('POST /nodes：画布节点可删（并清掉对它的引用），会话回合只能藏', async () => {
+  await withHome(async () => {
+    await writeTree({
+      ...emptyDoc('s-del'),
+      nodes: [
+        { id: 't1', parentId: null, turn: 1, title: '会话回合', summary: '根结论', brief: '' },
+        { id: 'f1', parentId: 't1', turn: null, kind: 'fanout', title: '画布节点', summary: '画布结论', answer: '答', brief: '' },
+        { id: 'f2', parentId: 'f1', turn: null, kind: 'fanout', title: '子节点', summary: '子结论', answer: '答2', brief: '', extraParents: ['f3'] },
+        { id: 'f3', parentId: 't1', turn: null, kind: 'fanout', title: '另一颗', summary: '结论3', answer: '答3', brief: '' },
+      ],
+      positions: { f3: { x: 8, y: 8 } },
+    })
+
+    // 会话回合不许删
+    const sessionNode = fakeResponse()
+    await handler(streamRequest(`${API_PREFIX}/nodes/delete`, { sessionId: 's-del', nodeId: 't1' }), sessionNode)
+    assert.equal(sessionNode.out.status, 400)
+    assert.equal(JSON.parse(sessionNode.out.body).error, 'session-node')
+
+    // 有子节点不许删（f1 下面还有 f2）
+    const hasChild = fakeResponse()
+    await handler(streamRequest(`${API_PREFIX}/nodes/delete`, { sessionId: 's-del', nodeId: 'f1' }), hasChild)
+    assert.equal(hasChild.out.status, 400)
+    assert.equal(JSON.parse(hasChild.out.body).error, 'has-children')
+
+    // 画布叶子节点可以删，引用与位置一起清掉
+    const ok = fakeResponse()
+    await handler(streamRequest(`${API_PREFIX}/nodes/delete`, { sessionId: 's-del', nodeId: 'f3' }), ok)
+    assert.equal(ok.out.status, 200)
+    const body = JSON.parse(ok.out.body)
+    assert.equal(body.nodes.some((node) => node.id === 'f3'), false, '节点没了')
+    assert.deepEqual(body.nodes.find((node) => node.id === 'f2').extraParents, [], '引用被清掉')
+    assert.equal(body.positions.f3, undefined, '位置也清掉')
+
+    // 隐藏：会话回合可以藏
+    const hide = fakeResponse()
+    await handler(streamRequest(`${API_PREFIX}/nodes/hide`, { sessionId: 's-del', nodeId: 't1', hidden: true }), hide)
+    assert.equal(hide.out.status, 200)
+    assert.equal(JSON.parse(hide.out.body).nodes.find((node) => node.id === 't1').hidden, true)
+
+    const show = fakeResponse()
+    await handler(streamRequest(`${API_PREFIX}/nodes/hide`, { sessionId: 's-del', nodeId: 't1', hidden: false }), show)
+    assert.equal(JSON.parse(show.out.body).nodes.find((node) => node.id === 't1').hidden, false)
+  })
+})
+
 test('POST /fanout 落成画布节点；缺参数 400，模型失败 502', async () => {
   await withHome(async () => {
     await writeTree({

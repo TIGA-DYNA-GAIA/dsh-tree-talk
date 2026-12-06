@@ -573,7 +573,7 @@ window.__ModuleLoader__.load({
      * 记在会话树里，下次打开还在原处。
      */
     function layoutTree(doc, collapsed, positions, edgeTable) {
-      const nodes = Array.isArray(doc?.nodes) ? doc.nodes : []
+      const nodes = (Array.isArray(doc?.nodes) ? doc.nodes : []).filter((node) => node.hidden !== true)
       const pinned = positions !== null && typeof positions === 'object' ? positions : {}
       const byParent = new Map()
       for (const node of nodes) {
@@ -972,8 +972,7 @@ window.__ModuleLoader__.load({
         }
       }, [askText, buildPathText, sessionId])
 
-      /**
-       * 多选发散：把选中的几支并成一份上下文（先给第一支设引用），
+      /** 多选发散：把选中的几支并成一份上下文（先给第一支设引用），
        * 向模型问一次，答案落成「画布节点」挂在第一支下面。
        */
       const fanoutSelected = useCallback(async () => {
@@ -1317,7 +1316,69 @@ window.__ModuleLoader__.load({
         }
       }, [exporter, runExport])
 
+      /** 隐藏/取消隐藏：会话回合不能删，只能藏。 */
+      const toggleHidden = useCallback(async (node) => {
+        try {
+          const response = await fetch(`${API_ROOT}/nodes/hide`, {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ sessionId, nodeId: node.id, hidden: node.hidden !== true }),
+          })
+          const data = await response.json().catch(() => ({}))
+          if (!response.ok) {
+            setNotice(`没改成：${data?.error ?? data?.message ?? `HTTP ${response.status}`}`)
+            return
+          }
+          setDoc(data)
+          setSelected(null)
+          setNotice(node.hidden === true ? '已取消隐藏' : '已在这棵树里隐藏（会话记录本身没动）')
+        } catch (failure) {
+          setNotice(`没改成：${String(failure?.message ?? failure)}`)
+        }
+      }, [sessionId])
+
+      /** 删除画布节点（会话回合不让删）。 */
+      const deleteNode = useCallback(async (node) => {
+        try {
+          const response = await fetch(`${API_ROOT}/nodes/delete`, {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ sessionId, nodeId: node.id }),
+          })
+          const data = await response.json().catch(() => ({}))
+          if (!response.ok) {
+            setNotice(`删不掉：${data?.message ?? data?.error ?? `HTTP ${response.status}`}`)
+            return
+          }
+          setDoc(data)
+          setSelected(null)
+          setNotice('已删掉这颗画布节点')
+        } catch (failure) {
+          setNotice(`删不掉：${String(failure?.message ?? failure)}`)
+        }
+      }, [sessionId])
+
       const selectedNode = selected === null ? null : (doc?.nodes ?? []).find((node) => node.id === selected) ?? null
+      const hiddenCount = useMemo(() => (doc?.nodes ?? []).filter((node) => node.hidden === true).length, [doc])
+
+      /** 把藏起来的全部放出来。 */
+      const showAllHidden = useCallback(async () => {
+        const hidden = (doc?.nodes ?? []).filter((node) => node.hidden === true)
+        let last = null
+        for (const node of hidden) {
+          const response = await fetch(`${API_ROOT}/nodes/hide`, {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ sessionId, nodeId: node.id, hidden: false }),
+          }).catch(() => null)
+          if (response !== null && response.ok) last = await response.json().catch(() => null)
+        }
+        if (last !== null) setDoc(last)
+        setNotice(`放出来 ${hidden.length} 个`)
+      }, [doc, sessionId])
       const hoverNode = hoverId === null ? null : (doc?.nodes ?? []).find((node) => node.id === hoverId) ?? null
       const pending = doc?.pendingSide ?? null
       const anchorNode = pending === null ? null : (doc?.nodes ?? []).find((node) => node.id === pending.anchorId) ?? null
@@ -1445,6 +1506,13 @@ window.__ModuleLoader__.load({
             title: collapsed.size > 0 ? '全部展开' : '全部收起（只留主干）',
           }, collapsed.size > 0 ? '⤢ 展开' : '⤡ 收起'),
           h('button', { style: styles.iconBtn, onClick: relayout, title: '清空手动位置，回到自动布局' }, '⟲ 整理'),
+          hiddenCount > 0
+            ? h('button', {
+              style: styles.iconBtn,
+              onClick: showAllHidden,
+              title: '把藏起来的泡泡放出来',
+            }, `👁 ${hiddenCount}`)
+            : null,
           h('button', { style: styles.iconBtn, onClick: openExporter, title: '把选中的泡泡整理成一篇笔记写进 Obsidian 库' }, '⤓ 导出'),
           h('button', { style: styles.iconBtn, onClick: () => { setDoc(null); setError(null); load(() => true) }, title: '刷新' }, '⟳'),
         ),
@@ -1873,6 +1941,17 @@ window.__ModuleLoader__.load({
                   onClick: fanoutSelected,
                 }, `⑃ 发散 ${picked.size}`)
                 : null,
+              typeof selectedNode.turn === 'number'
+                ? h('button', {
+                  style: styles.continueBtn,
+                  title: '会话回合不能删，但可以在这棵树里藏起来',
+                  onClick: () => toggleHidden(selectedNode),
+                }, selectedNode.hidden === true ? '👁 取消隐藏' : '🙈 隐藏')
+                : h('button', {
+                  style: styles.continueBtn,
+                  title: '删掉这颗画布节点（它的子孙要先处理）',
+                  onClick: () => deleteNode(selectedNode),
+                }, '🗑 删掉'),
             ),
             h('div', { style: { opacity: 0.5, fontSize: 11 } },
               [
