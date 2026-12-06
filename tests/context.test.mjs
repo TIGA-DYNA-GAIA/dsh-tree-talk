@@ -148,6 +148,13 @@ test('最贵的一步：全都没耗时才退回比工具次数，两种量纲�
   assert.equal(mod.pickCostliest(nodes).id, 'b')
 })
 
+test('「问这一支」的正文 = 上下文 + 我的问题', () => {
+  const built = mod.composeContext(doc, 'c')
+  const text = mod.buildAskPrompt(built.text, '那散热怎么算？')
+  assert.ok(text.startsWith(built.text), '上下文原样在前')
+  assert.match(text, /我的问题：那散热怎么算？$/)
+})
+
 test('没有任何代价数据时返回 null，界面不标', () => {
   assert.equal(mod.pickCostliest([{ id: 'a' }]), null)
   assert.equal(mod.pickCostliest([]), null)

@@ -502,6 +502,9 @@ window.__ModuleLoader__.load({
       return { path, text, solid, dashed, cut, refs, chars: text.length }
     }
 
+    /** 「问这一支」真正发出去的正文：这一支的上下文 + 你这句话。 */
+    const buildAskPrompt = (contextText, question) => `${contextText}\n\n我的问题：${question}`
+
     /** 毫秒 → 人看的短时长（0 表示不知道，就返回空串）。 */
     const formatDuration = (ms) => {
       if (!Number.isFinite(ms) || ms <= 0) return ''
@@ -667,6 +670,8 @@ window.__ModuleLoader__.load({
       const [matchCursor, setMatchCursor] = useState(0)
       /** 发送前预览：ThoughtDAG 的「先看清模型会读到什么，再发」。 */
       const [preview, setPreview] = useState(null)
+      /** 「问这一支」输入框里的那句话。 */
+      const [askText, setAskText] = useState('')
       const dragRef = useRef(null)
       /** 平移画布时的起点（scroll 偏移 + 指针位置）。 */
       const panRef = useRef(null)
@@ -900,6 +905,45 @@ window.__ModuleLoader__.load({
           setNotice(`发送失败：${String(failure?.message ?? failure)}`)
         }
       }, [buildPathText, sessionId])
+
+      /**
+       * 「问这一支」：先把这一支设成旁支锚点（下一问就挂在它下面），
+       * 再把这一支的上下文 + 你这句话一起发给模型。
+       * 这样答案是会话里真实的一回合，不是画布上的假节点。
+       */
+      const askBranch = useCallback(async (node) => {
+        const question = askText.trim()
+        if (question === '') return
+        const sessionsApi = rpcRef?.api?.sessions
+        if (sessionsApi === undefined || typeof sessionsApi.prompt !== 'function') {
+          setNotice('没接上会话 API（connection 未就绪），刷新一次页面再试')
+          return
+        }
+        const built = buildPathText(node)
+        try {
+          const armed = await fetch(`${API}side`, {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ sessionId, anchorId: node.id }),
+          })
+          if (armed.ok) setDoc(await armed.json())
+          const envelope = await sessionsApi.prompt({
+            sessionId,
+            mode: 'queue',
+            content: [{ type: 'text', text: buildAskPrompt(built.text, question) }],
+          })
+          const result = envelope?.result
+          if (result?.ok === true) {
+            setAskText('')
+            setNotice(`已带着 ${built.path.length} 个泡泡问出去，答案会挂在这颗下面`)
+          } else {
+            setNotice(`发送失败：${result?.error?.message ?? 'unknown'}`)
+          }
+        } catch (failure) {
+          setNotice(`发送失败：${String(failure?.message ?? failure)}`)
+        }
+      }, [askText, buildPathText, sessionId])
 
       /** 位置写盘：拖动松手时把整张位置表合并进去，视觉记忆就靠它。 */
       const savePositions = useCallback(async (patch) => {
@@ -1719,6 +1763,25 @@ window.__ModuleLoader__.load({
                 ),
               )
               : null,
+            h('div', { style: { display: 'flex', gap: 6, margin: '6px 0 2px' } },
+              h('input', {
+                value: askText,
+                placeholder: '带着这一支问一句…',
+                style: styles.exportInput,
+                onChange: (event) => setAskText(event.target.value),
+                onKeyDown: (event) => {
+                  if (event.key === 'Enter' && !event.shiftKey) {
+                    event.preventDefault()
+                    askBranch(selectedNode)
+                  }
+                },
+              }),
+              h('button', {
+                style: styles.continueBtn,
+                title: '带这一支的上下文提问；答案会挂在这颗泡泡下面',
+                onClick: () => askBranch(selectedNode),
+              }, '问'),
+            ),
             h('div', { style: { opacity: 0.5, fontSize: 11 } },
               [
                 `第 ${selectedNode.turn} 问`,
@@ -1754,6 +1817,7 @@ window.__ModuleLoader__.load({
       matchNodes,
       formatDuration,
       pickCostliest,
+      buildAskPrompt,
       EDGE_SOLID,
       EDGE_DASHED,
       EDGE_CUT,
