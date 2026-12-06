@@ -58,6 +58,24 @@ test('会话 id 里带斜杠也能读（完整 id 的 %2F）', async () => {
   })
 })
 
+test('/health 报出最近命中的请求（自证路由真的被调到）', async () => {
+  await withHome(async () => {
+    const first = fakeResponse()
+    await handler({ method: 'GET', url: `${API_PREFIX}/session/s-health`, headers: { 'user-agent': 'probe/1' } }, first)
+    assert.equal(first.out.status, 200)
+
+    const res = fakeResponse()
+    await handler({ method: 'GET', url: `${API_PREFIX}/health` }, res)
+    assert.equal(res.out.status, 200)
+    const body = JSON.parse(res.out.body)
+    assert.equal(body.ok, true)
+    const hit = body.hits.find((item) => item.path.endsWith('/session/s-health'))
+    assert.ok(hit, '健康检查里应该有刚才那次请求')
+    assert.equal(hit.status, 200)
+    assert.equal(hit.ua, 'probe/1')
+  })
+})
+
 test('别的路径 404', async () => {
   const res = fakeResponse()
   await handler({ method: 'GET', url: `${API_PREFIX}/nope` }, res)

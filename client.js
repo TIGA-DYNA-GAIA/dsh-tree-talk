@@ -182,8 +182,37 @@ window.__ModuleLoader__.load({
         overflowY: 'auto',
       },
       muted: { opacity: 0.55, padding: 10 },
-      err: { color: 'var(--dsw-alias-state-error-primary, #c0392b)', padding: 10 },
+      err: {
+        color: 'var(--dsw-alias-state-error-primary, #c0392b)',
+        padding: '8px 10px',
+        fontSize: 11,
+        lineHeight: 1.5,
+        display: 'flex',
+        alignItems: 'flex-start',
+        gap: 8,
+        whiteSpace: 'pre-wrap',
+      },
+      errText: { flex: '1 1 auto', minWidth: 0, wordBreak: 'break-word' },
+      retry: {
+        flex: 'none',
+        background: 'transparent',
+        border: '1px solid currentColor',
+        borderRadius: 6,
+        color: 'inherit',
+        cursor: 'pointer',
+        fontSize: 11,
+        padding: '1px 7px',
+        opacity: 0.85,
+      },
     }
+
+    /** 一行错误 + 重试：出错时不清空已有的树，只把它顶在上面，避免「一直显示 404」卡死。 */
+    const errorRow = (message, onRetry) => h(
+      'div',
+      { style: styles.err },
+      h('span', { style: styles.errText }, message),
+      h('button', { style: styles.retry, onClick: onRetry, type: 'button' }, '重试'),
+    )
 
     const EMOJI = { root: '🌱', main: '🌿', side: '🍃', followUp: '🔎' }
     const emojiOf = (node) => {
@@ -367,7 +396,12 @@ window.__ModuleLoader__.load({
           if (!response.ok) throw new Error(`HTTP ${response.status}`)
           setTurn(await response.json())
         } catch (failure) {
-          setTurnError(String(failure?.message ?? failure))
+          const message = String(failure?.message ?? failure)
+          setTurnError(
+            message.includes('HTTP 404')
+              ? '这一问在 Host 那边找不到（HTTP 404）。点重试；仍旧不行就刷新面板。'
+              : message,
+          )
         }
       }, [sessionId])
 
@@ -482,10 +516,11 @@ window.__ModuleLoader__.load({
             h('button', { style: styles.sideCancel, onClick: cancelSide }, '取消'),
           ),
         error !== null
-          ? h('div', { style: styles.err }, error)
-          : graph.placed.length === 0
-            ? h('div', { style: styles.muted }, '问一个问题，根就开始长。')
-            : h(
+          ? errorRow(error, () => load(() => true))
+          : null,
+        graph.placed.length === 0
+          ? h('div', { style: styles.muted }, error === null ? '问一个问题，根就开始长。' : '')
+          : h(
               'div',
               { style: styles.canvas, ref: scrollRef },
               h(
@@ -571,7 +606,7 @@ window.__ModuleLoader__.load({
             ),
             h('div', { style: { opacity: 0.5, fontSize: 11 } }, `第 ${selectedNode.turn} 问`),
             turnError !== null
-              ? h('div', { style: styles.err }, turnError)
+              ? errorRow(turnError, () => pick(selectedNode))
               : turn === null
                 ? h('div', { style: styles.muted }, '读取原文…')
                 : h(
