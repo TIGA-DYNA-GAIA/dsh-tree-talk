@@ -82,6 +82,9 @@ node scripts/acceptance.mjs http://127.0.0.1:<port>/tree-talk/api --with-llm   #
 
 # 校验插件市场索引
 node scripts/check-market.mjs
+
+# 验证「从 GitHub 装」这条路：临时目录克隆 → 查文件 → 真的 import 一次 Host/Client 半
+node scripts/check-install.mjs
 ```
 
 预览（开发用，不依赖 DSH）：
