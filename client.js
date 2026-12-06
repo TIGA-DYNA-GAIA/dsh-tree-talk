@@ -197,6 +197,28 @@ window.__ModuleLoader__.load({
         padding: '3px 8px',
       },
       searchCount: { fontSize: 11, opacity: 0.6, flex: 'none' },
+      costRow: {
+        display: 'flex',
+        alignItems: 'baseline',
+        gap: 8,
+        padding: '1px 0',
+      },
+      costLink: {
+        flex: '1 1 auto',
+        minWidth: 0,
+        textAlign: 'left',
+        background: 'none',
+        border: 'none',
+        padding: 0,
+        color: 'inherit',
+        font: 'inherit',
+        fontSize: 11.5,
+        cursor: 'pointer',
+        whiteSpace: 'nowrap',
+        overflow: 'hidden',
+        textOverflow: 'ellipsis',
+      },
+      costMeta: { flex: 'none', opacity: 0.55, fontSize: 11, whiteSpace: 'nowrap' },
       readonlyBar: {
         display: 'flex',
         alignItems: 'center',
@@ -558,6 +580,35 @@ window.__ModuleLoader__.load({
     /** 「问这一支」真正发出去的正文：这一支的上下文 + 你这句话。 */
     const buildAskPrompt = (contextText, question) => `${contextText}\n\n我的问题：${question}`
 
+    /**
+     * 整棵树的成本概览：多少回合、花了多久、调了多少次工具、最贵的是哪几步。
+     * 只有带元信息的节点参与统计（老节点没有数据，不能算成 0 拉低平均）。
+     */
+    function summarizeCost(nodes, topN = 3) {
+      const list = (Array.isArray(nodes) ? nodes : []).filter((node) => node.hidden !== true)
+      const withMeta = list.filter((node) => (Number.isFinite(node.durationMs) && node.durationMs > 0)
+        || (Number.isFinite(node.tools) && node.tools > 0))
+      const durationMs = withMeta.reduce((sum, node) => sum + (Number.isFinite(node.durationMs) ? node.durationMs : 0), 0)
+      const tools = withMeta.reduce((sum, node) => sum + (Number.isFinite(node.tools) ? node.tools : 0), 0)
+      const top = [...withMeta]
+        .sort((left, right) => (right.durationMs ?? 0) - (left.durationMs ?? 0))
+        .slice(0, topN)
+        .map((node) => ({
+          id: node.id,
+          title: node.aiSummary || node.summary || node.title || '',
+          durationMs: node.durationMs ?? 0,
+          tools: node.tools ?? 0,
+        }))
+      return {
+        total: list.length,
+        measured: withMeta.length,
+        durationMs,
+        tools,
+        averageMs: withMeta.length === 0 ? 0 : Math.round(durationMs / withMeta.length),
+        top,
+      }
+    }
+
     /** 毫秒 → 人看的短时长（0 表示不知道，就返回空串）。 */
     const formatDuration = (ms) => {
       if (!Number.isFinite(ms) || ms <= 0) return ''
@@ -813,6 +864,8 @@ window.__ModuleLoader__.load({
       const groups = canvasDraft.groups ?? doc?.groups ?? []
       const matchList = useMemo(() => (doc?.nodes ?? []).filter((node) => matches.has(node.id)), [doc, matches])
       const costliest = useMemo(() => pickCostliest(doc?.nodes), [doc])
+      const cost = useMemo(() => summarizeCost(doc?.nodes), [doc])
+      const [costOpen, setCostOpen] = useState(false)
 
       const graph = useMemo(
         () => layoutTree(doc, collapsed, { ...(doc?.positions ?? {}), ...dragPos }, edgeKindsFor(doc, edgeDraft)),
@@ -1578,6 +1631,11 @@ window.__ModuleLoader__.load({
             }, `👁${hiddenCount}`)
             : null,
           h('button', { style: styles.iconBtn, onClick: openExporter, title: '把选中的泡泡整理成一篇笔记写进 Obsidian 库' }, '⤓'),
+          h('button', {
+            style: styles.iconBtn,
+            onClick: () => setCostOpen((open) => !open),
+            title: '这棵树一共花了多少',
+          }, 'Σ'),
           h('button', { style: styles.iconBtn, onClick: () => { setDoc(null); setError(null); load(() => true) }, title: '刷新' }, '⟳'),
           sessions.length > 1
             ? h('select', {
@@ -1622,6 +1680,28 @@ window.__ModuleLoader__.load({
               style: styles.continueBtn,
               onClick: () => { setViewId(null); setDoc(null); setSelected(null) },
             }, '回到当前会话'),
+          )
+          : null,
+        costOpen
+          ? h(
+            'div',
+            { style: styles.exportPanel },
+            h('div', { style: styles.previewHead },
+              `${cost.measured}/${cost.total} 个泡泡有代价数据 · 合计 ${formatDuration(cost.durationMs) || '—'} · `
+              + `${cost.tools} 次工具 · 平均 ${formatDuration(cost.averageMs) || '—'}/回合`),
+            cost.top.length === 0
+              ? h('div', { style: styles.muted }, '还没有代价数据（从这一版之后的新回合才开始记）')
+              : cost.top.map((item) => h(
+                'div',
+                { key: item.id, style: styles.costRow },
+                h('button', {
+                  style: styles.costLink,
+                  onClick: () => focusNode({ id: item.id }),
+                  title: '跳到这一步',
+                }, item.title || item.id),
+                h('span', { style: styles.costMeta },
+                  `${formatDuration(item.durationMs) || '—'} · ${item.tools} 次工具`),
+              )),
           )
           : null,
         searchOpen
@@ -2103,6 +2183,7 @@ window.__ModuleLoader__.load({
       matchNodes,
       formatDuration,
       pickCostliest,
+      summarizeCost,
       buildAskPrompt,
       canvasExtent,
       EDGE_SOLID,

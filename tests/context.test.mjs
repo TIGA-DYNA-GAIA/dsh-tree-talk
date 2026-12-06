@@ -170,6 +170,31 @@ test('「问这一支」的正文 = 上下文 + 我的问题', () => {
   assert.match(text, /我的问题：那散热怎么算？$/)
 })
 
+test('成本概览：只统计有元信息的节点，给出合计/平均/最贵三步', () => {
+  const nodes = [
+    { id: 'a', durationMs: 1000, tools: 2 },
+    { id: 'b', durationMs: 9000, tools: 40 },
+    { id: 'c', durationMs: 3000, tools: 5 },
+    { id: 'd' },
+    { id: 'e', hidden: true, durationMs: 99999, tools: 99 },
+  ]
+  const cost = mod.summarizeCost(nodes)
+  assert.equal(cost.total, 4, '隐藏的不算进总数')
+  assert.equal(cost.measured, 3, '只有三个节点有数据')
+  assert.equal(cost.durationMs, 13000)
+  assert.equal(cost.tools, 47)
+  assert.equal(cost.averageMs, 4333, '平均只按有数据的算')
+  assert.deepEqual(cost.top.map((item) => item.id), ['b', 'c', 'a'], '按耗时降序')
+})
+
+test('成本概览：一个数据都没有时不编数字', () => {
+  const cost = mod.summarizeCost([{ id: 'a' }, { id: 'b' }])
+  assert.equal(cost.measured, 0)
+  assert.equal(cost.durationMs, 0)
+  assert.equal(cost.averageMs, 0)
+  assert.deepEqual(cost.top, [])
+})
+
 test('没有任何代价数据时返回 null，界面不标', () => {
   assert.equal(mod.pickCostliest([{ id: 'a' }]), null)
   assert.equal(mod.pickCostliest([]), null)
