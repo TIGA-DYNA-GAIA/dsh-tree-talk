@@ -153,6 +153,14 @@ window.__ModuleLoader__.load({
       edgeSide: { stroke: 'var(--dsw-alias-state-warn-primary, #d9a441)', strokeWidth: 1.6, strokeDasharray: '4 4', opacity: 0.9 },
       /** 虚线连线 = 只引用一句，不进入完整上下文。 */
       edgeQuote: { strokeDasharray: '2 5', strokeWidth: 1.2, opacity: 0.55 },
+      /** 引用另一支：蓝色点线，横跨画布，表示这段内容也进上下文。 */
+      edgeRef: {
+        stroke: 'var(--dsw-alias-brand-primary, #4d6bfe)',
+        strokeWidth: 1.4,
+        strokeDasharray: '1 6',
+        strokeLinecap: 'round',
+        opacity: 0.75,
+      },
       /** 上下文已经变了：右上角一个小橙点，不打扰但看得见。 */
       staleDot: {
         position: 'absolute',
@@ -421,7 +429,7 @@ window.__ModuleLoader__.load({
       const nodes = Array.isArray(doc?.nodes) ? doc.nodes : []
       const byId = new Map(nodes.map((item) => [item.id, item]))
       const start = byId.get(nodeId)
-      if (start === undefined) return { path: [], text: '', solid: 0, dashed: 0, cut: 0, chars: 0 }
+      if (start === undefined) return { path: [], text: '', solid: 0, dashed: 0, cut: 0, refs: 0, chars: 0 }
 
       const table = edgeKindsFor(doc, draft)
       const chain = [{ node: start, mode: 'self' }]
@@ -444,15 +452,42 @@ window.__ModuleLoader__.load({
       const lines = []
       let solid = 0
       let dashed = 0
-      for (const [index, step] of chain.entries()) {
+      let refs = 0
+      const path = []
+      for (const step of chain) {
         const body = step.node.aiSummary || step.node.summary || ''
+        path.push(step.node)
         if (step.mode === EDGE_DASHED) {
           dashed += 1
           const quote = body.length > QUOTE_CHARS ? `${body.slice(0, QUOTE_CHARS)}…` : body
-          lines.push(`${index + 1}. 引用《${step.node.title}》：${quote}`)
+          lines.push(`${lines.length + 1}. 引用《${step.node.title}》：${quote}`)
         } else {
           solid += 1
-          lines.push(`${index + 1}. 问：${step.node.title}\n   答：${body}`)
+          lines.push(`${lines.length + 1}. 问：${step.node.title}\n   答：${body}`)
+        }
+      }
+
+      // 被「引用」的其它支线：连同它自己的上游一起进来，用 ⇢ 标出来，
+      // 让模型知道这段不是这条主线的祖先，而是旁边那一支。
+      for (const refId of Array.isArray(start.extraParents) ? start.extraParents : []) {
+        if (guard.has(refId)) continue
+        const line = []
+        let node = byId.get(refId)
+        let hops = 0
+        while (node !== undefined && !guard.has(node.id) && hops < 200) {
+          hops += 1
+          line.unshift(node)
+          guard.add(node.id)
+          const parentId = node.parentId
+          if (parentId === null || parentId === undefined) break
+          if (kindOfEdge(table, parentId, node.id) === EDGE_CUT) break
+          node = byId.get(parentId)
+        }
+        for (const item of line) {
+          const body = item.aiSummary || item.summary || ''
+          refs += 1
+          path.push(item)
+          lines.push(`${lines.length + 1}. ⇢ 引用另一支《${item.title}》\n   答：${body}`)
         }
       }
 
@@ -464,7 +499,7 @@ window.__ModuleLoader__.load({
         '请给出这一步的推进。',
       ].join('\n')
 
-      return { path: chain.map((step) => step.node), text, solid, dashed, cut, chars: text.length }
+      return { path, text, solid, dashed, cut, refs, chars: text.length }
     }
 
     /** 毫秒 → 人看的短时长（0 表示不知道，就返回空串）。 */
@@ -560,6 +595,7 @@ window.__ModuleLoader__.load({
       for (const root of byParent.get('__root__') ?? []) visit(root, 0)
 
       const index = new Map(placed.map((item) => [item.node.id, item]))
+
       const edges = []
       for (const item of placed) {
         const parentId = item.node.parentId
@@ -576,6 +612,22 @@ window.__ModuleLoader__.load({
           x2: item.x + NODE_W / 2,
           y2: item.y,
         })
+      }
+
+      // 引用支线：从被引用的节点拉一条蓝点线到目标（横跨画布，不参与父子布局）
+      for (const item of placed) {
+        for (const refId of Array.isArray(item.node.extraParents) ? item.node.extraParents : []) {
+          const from = index.get(refId)
+          if (from === undefined) continue
+          edges.push({
+            key: `ref:${refId}->${item.node.id}`,
+            ref: true,
+            x1: from.x + NODE_W / 2,
+            y1: from.y + NODE_H / 2,
+            x2: item.x + NODE_W / 2,
+            y2: item.y + NODE_H / 2,
+          })
+        }
       }
 
       return {
@@ -774,8 +826,38 @@ window.__ModuleLoader__.load({
        */
       const buildPathText = useCallback((node) => {
         const built = composeContext(doc, node.id, edgeDraft)
-        return { path: built.path, text: built.text, solid: built.solid, dashed: built.dashed, cut: built.cut, chars: built.chars }
+        return {
+          path: built.path,
+          text: built.text,
+          solid: built.solid,
+          dashed: built.dashed,
+          cut: built.cut,
+          refs: built.refs,
+          chars: built.chars,
+        }
       }, [doc, edgeDraft])
+
+      /** 把选出来的几个泡泡挂成这个节点的「引用支线」（要进上下文的那种）。 */
+      const setRefs = useCallback(async (node, refIds) => {
+        try {
+          const response = await fetch(`${API_ROOT}/refs`, {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ sessionId, nodeId: node.id, refs: refIds }),
+          })
+          const data = await response.json().catch(() => ({}))
+          if (!response.ok) {
+            setNotice(`引用没设上：${data?.error ?? data?.message ?? `HTTP ${response.status}`}`)
+            return
+          }
+          setDoc(data)
+          setPicked(new Set())
+          setNotice(refIds.length === 0 ? '已去掉引用' : `已引用 ${refIds.length} 个泡泡进上下文`)
+        } catch (failure) {
+          setNotice(`引用没设上：${String(failure?.message ?? failure)}`)
+        }
+      }, [sessionId])
 
       /** 点连线：实线 → 虚线 → 断开 → 实线。落盘在后台，失败只影响下次打开。 */
       const cycleEdge = useCallback((parentId, childId) => {
@@ -1449,29 +1531,37 @@ window.__ModuleLoader__.load({
                   { width: graph.width, height: graph.height, style: { position: 'absolute', left: 0, top: 0, pointerEvents: 'none' } },
                   graph.edges
                     .filter((edge) => edge.kind !== EDGE_CUT)
-                    .map((edge) => [
-                      // 透明的宽命中层：细线几乎点不中，这一条专门负责接点击。
-                      h('path', {
-                        key: `${edge.key}-hit`,
-                        d: edgePath(edge),
-                        style: { fill: 'none', stroke: 'transparent', strokeWidth: 14, pointerEvents: 'stroke', cursor: 'pointer' },
-                        onClick: (event) => {
-                          event.stopPropagation()
-                          cycleEdge(edge.parentId, edge.childId)
-                        },
-                      }),
-                      h('path', {
+                    .map((edge) => (edge.ref === true
+                      // 引用支线只画出来，不参与「点线切三态」
+                      ? h('path', {
                         key: edge.key,
                         d: edgePath(edge),
-                        style: {
-                          ...styles.edge,
-                          ...(edge.side ? styles.edgeSide : {}),
-                          ...(edge.kind === EDGE_DASHED ? styles.edgeQuote : {}),
-                          pointerEvents: 'none',
-                        },
-                        title: edge.kind === EDGE_DASHED ? '虚线：只引用一句（点击切成断开）' : '实线：完整上游上下文（点击切成虚线）',
-                      }),
-                    ]),
+                        style: { ...styles.edgeRef, pointerEvents: 'none' },
+                        title: '这一支被引用进了上下文',
+                      })
+                      : [
+                        // 透明的宽命中层：细线几乎点不中，这一条专门负责接点击。
+                        h('path', {
+                          key: `${edge.key}-hit`,
+                          d: edgePath(edge),
+                          style: { fill: 'none', stroke: 'transparent', strokeWidth: 14, pointerEvents: 'stroke', cursor: 'pointer' },
+                          onClick: (event) => {
+                            event.stopPropagation()
+                            cycleEdge(edge.parentId, edge.childId)
+                          },
+                        }),
+                        h('path', {
+                          key: edge.key,
+                          d: edgePath(edge),
+                          style: {
+                            ...styles.edge,
+                            ...(edge.side ? styles.edgeSide : {}),
+                            ...(edge.kind === EDGE_DASHED ? styles.edgeQuote : {}),
+                            pointerEvents: 'none',
+                          },
+                          title: edge.kind === EDGE_DASHED ? '虚线：只引用一句（点击切成断开）' : '实线：完整上游上下文（点击切成虚线）',
+                        }),
+                      ])),
                 ),
                 graph.placed.map((item) => h(
                   'div',
@@ -1591,16 +1681,31 @@ window.__ModuleLoader__.load({
                     solid: built.solid,
                     dashed: built.dashed,
                     cut: built.cut,
+                    refs: built.refs,
                   }))
                 },
               }, '👁 上下文'),
+              picked.size > 0
+                ? h('button', {
+                  style: styles.continueBtn,
+                  title: '把 Shift 选中的泡泡作为「引用支线」加进这颗的上下文',
+                  onClick: () => setRefs(selectedNode, [...new Set([...(selectedNode.extraParents ?? []), ...picked])]),
+                }, `⇄ 引用选中 ${picked.size}`)
+                : null,
+              Array.isArray(selectedNode.extraParents) && selectedNode.extraParents.length > 0
+                ? h('button', {
+                  style: styles.continueBtn,
+                  title: '去掉所有引用支线',
+                  onClick: () => setRefs(selectedNode, []),
+                }, `✕ 取消引用 ${selectedNode.extraParents.length}`)
+                : null,
             ),
             preview !== null && preview.nodeId === selectedNode.id
               ? h(
                 'div',
                 { style: styles.preview },
                 h('div', { style: styles.previewHead },
-                  `模型将读到 ${preview.count} 个泡泡 · ${preview.text.length} 字 · 实线 ${preview.solid} / 虚线 ${preview.dashed}${preview.cut > 0 ? ' / 已断开' : ''}`),
+                  `模型将读到 ${preview.count} 个泡泡 · ${preview.text.length} 字 · 实线 ${preview.solid} / 虚线 ${preview.dashed}${preview.refs > 0 ? ` / 引用支线 ${preview.refs}` : ''}${preview.cut > 0 ? ' / 已断开' : ''}`),
                 h('pre', { style: styles.previewBody }, preview.text),
                 h('div', { style: { display: 'flex', gap: 6, marginTop: 6 } },
                   h('button', {

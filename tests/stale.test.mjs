@@ -56,6 +56,16 @@ test('withStaleFlags 只往节点上摊一个标记', () => {
   assert.equal(withStaleFlags(doc), doc, '没变化时原样返回，不做无谓复制')
 })
 
+test('加一条引用支线也算上下文变了', () => {
+  const doc = ensureContextFp({ ...base(), nodes: [...base().nodes, { id: 'x', parentId: null, title: '旁支', summary: '旁支结论' }] })
+  const withRef = {
+    ...doc,
+    nodes: doc.nodes.map((node) => (node.id === 'c' ? { ...node, extraParents: ['x'] } : node)),
+  }
+  const flags = staleIds(withRef)
+  assert.ok(flags.has('c'), 'c 现在多读了一条支线，答案是对着旧上下文写的')
+})
+
 test('edgeKindOf 只认三种状态，其它值当实线', () => {
   const doc = { edgeKinds: { 'a->b': 'rainbow', 'b->c': 'dashed' } }
   assert.equal(edgeKindOf(doc, 'a', 'b'), 'solid')

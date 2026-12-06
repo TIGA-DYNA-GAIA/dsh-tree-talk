@@ -90,8 +90,35 @@ test('搜索：标题、本地摘要、AI 摘要任一处命中', () => {
   assert.equal(mod.matchNodes(nodes, '不存在').size, 0)
 })
 
-test('搜索：英文不区分大小写', () => {
-  const nodes = [{ id: 'a', title: 'TreeTalk 插件', summary: '' }]
+test('引用另一支：它的内容用 ⇢ 标出来，并带上它自己的上游', () => {
+  const two = {
+    nodes: [
+      { id: 'a', parentId: null, title: '根', summary: '根结论' },
+      { id: 'b', parentId: 'a', title: '主链中', summary: '主链结论' },
+      { id: 'c', parentId: 'b', title: '目标', summary: '目标结论' },
+      { id: 'x', parentId: null, title: '别的支线', summary: '支线结论' },
+      { id: 'y', parentId: 'x', title: '支线末端', summary: '末端结论' },
+    ],
+    edgeKinds: {},
+  }
+  const doc2 = { ...two, nodes: two.nodes.map((n) => (n.id === 'c' ? { ...n, extraParents: ['y'] } : n)) }
+  const built = mod.composeContext(doc2, 'c')
+  assert.equal(built.refs, 2, 'y 和它的上游 x 都进来')
+  assert.match(built.text, /⇢ 引用另一支《支线末端》/)
+  assert.match(built.text, /⇢ 引用另一支《别的支线》/)
+  assert.match(built.text, /主链结论/, '主链照旧在')
+})
+
+test('引用已经在主链上的节点不会重复进上下文', () => {
+  const base = { nodes: [...doc.nodes], edgeKinds: {} }
+  const withRef = { ...base, nodes: base.nodes.map((n) => (n.id === 'c' ? { ...n, extraParents: ['a'] } : n)) }
+  const built = mod.composeContext(withRef, 'c')
+  assert.equal(built.refs, 0, 'a 本来就在祖先链里')
+  const hits = built.text.split('根问题').length - 1
+  assert.equal(hits, 1)
+})
+
+test('搜索：英文不区分大小写', () => {  const nodes = [{ id: 'a', title: 'TreeTalk 插件', summary: '' }]
   assert.equal(mod.matchNodes(nodes, 'treetalk').size, 1)
   assert.equal(mod.matchNodes(nodes, 'TREETALK').size, 1)
 })

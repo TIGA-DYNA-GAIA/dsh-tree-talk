@@ -175,6 +175,44 @@ test('GET /events 订阅后，写树立刻推给订阅者（SSE）', async () =>
   })
 })
 
+test('POST /refs 设引用支线；引用自己或自己的下游会被拒', async () => {
+  await withHome(async () => {
+    await writeTree({
+      ...emptyDoc('s-ref'),
+      nodes: [
+        { id: 't1', parentId: null, title: '根', summary: '根结论', brief: '' },
+        { id: 't2', parentId: 't1', title: '中', summary: '中结论', brief: '' },
+        { id: 't3', parentId: 't2', title: '叶', summary: '叶结论', brief: '' },
+        { id: 'x1', parentId: null, title: '旁支', summary: '旁支结论', brief: '' },
+      ],
+    })
+
+    const ok = fakeResponse()
+    await handler(streamRequest(`${API_PREFIX}/refs`, { sessionId: 's-ref', nodeId: 't2', refs: ['x1'] }), ok)
+    assert.equal(ok.out.status, 200)
+    const saved = JSON.parse(ok.out.body)
+    assert.deepEqual(saved.nodes.find((node) => node.id === 't2').extraParents, ['x1'])
+
+    const self = fakeResponse()
+    await handler(streamRequest(`${API_PREFIX}/refs`, { sessionId: 's-ref', nodeId: 't2', refs: ['t2'] }), self)
+    assert.equal(self.out.status, 400, '只给了自己：明确拒绝')
+    assert.equal(JSON.parse(self.out.body).error, 'bad-refs')
+
+    const readBack = fakeResponse()
+    await handler({ method: 'GET', url: `${API_PREFIX}/session/s-ref` }, readBack)
+    assert.deepEqual(JSON.parse(readBack.out.body).nodes.find((node) => node.id === 't2').extraParents, ['x1'], '被拒的请求不该改坏已有引用')
+
+    const cycle = fakeResponse()
+    await handler(streamRequest(`${API_PREFIX}/refs`, { sessionId: 's-ref', nodeId: 't2', refs: ['t3'] }), cycle)
+    assert.equal(cycle.out.status, 400, '引用自己的下游会成环')
+    assert.equal(JSON.parse(cycle.out.body).error, 'cycle')
+
+    const clear = fakeResponse()
+    await handler(streamRequest(`${API_PREFIX}/refs`, { sessionId: 's-ref', nodeId: 't2', refs: [] }), clear)
+    assert.deepEqual(JSON.parse(clear.out.body).nodes.find((node) => node.id === 't2').extraParents, [])
+  })
+})
+
 test('POST /export 的 scope：默认带后代，scope=node 只要选中的那几个', async () => {
   await withHome(async (home) => {
     const vault = join(home, 'vault')
