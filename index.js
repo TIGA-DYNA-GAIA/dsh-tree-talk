@@ -8,7 +8,8 @@
  */
 
 import { commitTurn, humanTextOf, nodesFromEvents, summaryOf, textOfMessage, turnsFromEvents } from './lib/tree.js'
-import { readTree, writeTree } from './lib/store.js'
+import { readTree, writeTree, listDocs } from './lib/store.js'
+import { openDomainStore, importMissing } from './lib/domain-store.js'
 import { ensureContextFp } from './lib/stale.js'
 import { buildSuggestPrompt, parseSuggest } from './lib/suggest.js'
 import { makeApiHandler, API_PREFIX, publish } from './lib/api.js'
@@ -37,10 +38,43 @@ export function apply(ctx) {
     const next = ensureContextFp(doc)
     docs.set(sessionId, Promise.resolve(next))
     await writeTree(next)
+    // 官方存储镜像（双写）：读仍以 JSON 为准，这里只是把数据同时放一份进 domain
+    if (domainStore !== null) {
+      domainStore.write(next).catch((error) => {
+        ctx.logger?.warn?.(`tree-talk: domain 双写失败：${error?.message ?? error}`)
+      })
+    }
     // 写完立刻推给所有开着的窗口，不用等前端下一次轮询
     publish(sessionId, next)
     return next
   }
+
+  /** 官方 storageDomain 镜像。打不开就纯走 JSON，不影响功能。 */
+  let domainStore = null
+  ctx.inject(['storageDomain'], (injected) => {
+    const storageDomain = injected.get('storageDomain')
+    let disposed = false
+    let opened = null
+    openDomainStore(storageDomain).then(async (store) => {
+      if (store === null) return
+      if (disposed) {
+        await store.close()
+        return
+      }
+      opened = store
+      domainStore = store
+      // 把磁盘上已有的树回灌进去：只补缺，不覆盖
+      const imported = await importMissing(store, await listDocs())
+      ctx.logger?.info?.(`[tree-talk] storage domain 已开（回灌 ${imported} 份），开始双写`)
+    }).catch((error) => {
+      ctx.logger?.warn?.(`[tree-talk] storage domain 打不开，继续只用 JSON：${error?.message ?? error}`)
+    })
+    return () => {
+      disposed = true
+      if (domainStore === opened) domainStore = null
+      if (opened !== null) opened.close().catch(() => {})
+    }
+  })
 
   const enqueue = (sessionId, task) => {
     const previous = queues.get(sessionId) ?? Promise.resolve()
@@ -358,6 +392,7 @@ export function apply(ctx) {
       setSide,
       refine: (session) => refineMissing(session, 2),
       suggest: suggestMeta,
+      storage: () => (domainStore === null ? 'json' : 'json+domain'),
     }),
   }))
 }

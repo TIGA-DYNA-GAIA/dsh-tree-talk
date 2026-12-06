@@ -23,6 +23,9 @@ async function withHome(run) {
   try {
     return await run(home)
   } finally {
+    // 插件里有异步尾巴（refine→persist）：等它落地再还原 DSH_HOME，
+    // 否则这些收尾写会落到真实的 DSH_HOME 里去污染真数据。
+    await new Promise((resolve) => setTimeout(resolve, 250))
     if (previous === undefined) delete process.env.DSH_HOME
     else process.env.DSH_HOME = previous
   }
