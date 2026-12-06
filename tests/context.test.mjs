@@ -1,0 +1,74 @@
+/**
+ * 「连线即上下文」的语义内核：实线 / 虚线 / 断开 三种状态决定上游进不进上下文。
+ * 这段逻辑住在 client.js 里（预览与真发共用同一份），所以从模块导出处取来单独验。
+ */
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { createRequire } from 'node:module'
+import React from 'react'
+
+const require = createRequire(import.meta.url)
+
+let loaded = null
+globalThis.window = {
+  __ModuleLoader__: {
+    load(definition) {
+      loaded = definition
+    },
+  },
+}
+
+await import('../client.js')
+assert.ok(loaded, 'client.js 应该调用 window.__ModuleLoader__.load')
+const mod = loaded.factory((name) => (name === 'react' ? React : require(name)))
+
+const doc = {
+  nodes: [
+    { id: 'a', parentId: null, turn: 1, kind: 'main', title: '根问题', summary: '根结论' },
+    { id: 'b', parentId: 'a', turn: 2, kind: 'main', title: '第二问', summary: '第二结论' },
+    { id: 'c', parentId: 'b', turn: 3, kind: 'main', title: '第三问', summary: '第三结论' },
+  ],
+  edgeKinds: {},
+}
+
+test('默认全实线：祖先全量进入上下文', () => {
+  const built = mod.composeContext(doc, 'c')
+  assert.equal(built.solid, 3)
+  assert.equal(built.dashed, 0)
+  assert.equal(built.cut, 0)
+  assert.match(built.text, /根问题/)
+  assert.match(built.text, /答：第二结论/)
+  assert.match(built.text, /答：第三结论/)
+})
+
+test('虚线：上游只留一句引用，不再作为整段问答出现', () => {
+  const built = mod.composeContext(doc, 'c', { 'b->c': 'dashed' })
+  assert.equal(built.dashed, 1)
+  assert.equal(built.solid, 2)
+  assert.match(built.text, /引用《第二问》/)
+  assert.doesNotMatch(built.text, /答：第二结论/)
+  assert.match(built.text, /答：根结论/, '更上游仍是实线，照旧整段进来')
+})
+
+test('断开：那一层及以上完全不进上下文', () => {
+  const built = mod.composeContext(doc, 'c', { 'b->c': 'cut' })
+  assert.equal(built.cut, 1)
+  assert.equal(built.solid, 1, '只剩被问的这个节点自己')
+  assert.doesNotMatch(built.text, /根问题/)
+  assert.doesNotMatch(built.text, /第二问/)
+  assert.match(built.text, /答：第三结论/)
+})
+
+test('断在上层：只切掉再往上的部分，中间层还在', () => {
+  const built = mod.composeContext(doc, 'c', { 'a->b': 'cut' })
+  assert.equal(built.solid, 2)
+  assert.doesNotMatch(built.text, /根问题/)
+  assert.match(built.text, /答：第二结论/)
+})
+
+test('doc 里存的状态与点击时的临时状态会合并（后者覆盖前者）', () => {
+  const stored = { ...doc, edgeKinds: { 'a->b': 'cut' } }
+  const built = mod.composeContext(stored, 'c', { 'a->b': 'solid' })
+  assert.equal(built.solid, 3)
+  assert.match(built.text, /根问题/)
+})

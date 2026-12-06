@@ -91,6 +91,26 @@ test('POST /layout 少了位置就 400，不会写坏树', async () => {
   })
 })
 
+test('POST /edges 保存连线状态；不认识的形态一律 400', async () => {
+  await withHome(async () => {
+    const ok = fakeResponse()
+    await handler(streamRequest(`${API_PREFIX}/edges`, {
+      sessionId: 's-edges',
+      edgeKinds: { 't1->t2': 'dashed', 't2->t3': 'cut' },
+    }), ok)
+    assert.equal(ok.out.status, 200)
+    assert.equal(JSON.parse(ok.out.body).count, 2)
+
+    const read = fakeResponse()
+    await handler({ method: 'GET', url: `${API_PREFIX}/session/s-edges` }, read)
+    assert.deepEqual(JSON.parse(read.out.body).edgeKinds, { 't1->t2': 'dashed', 't2->t3': 'cut' })
+
+    const bad = fakeResponse()
+    await handler(streamRequest(`${API_PREFIX}/edges`, { sessionId: 's-edges', edgeKinds: { 'a->b': 'rainbow' } }), bad)
+    assert.equal(bad.out.status, 400)
+  })
+})
+
 test('会话 id 里带斜杠也能读（完整 id 的 %2F）', async () => {
   await withHome(async () => {
     const id = '--D-OneDrive-ws--/session-abc'

@@ -130,6 +130,8 @@ window.__ModuleLoader__.load({
         opacity: 0.9,
       },
       edgeSide: { stroke: 'var(--dsw-alias-state-warn-primary, #d9a441)', strokeWidth: 1.6, strokeDasharray: '4 4', opacity: 0.9 },
+      /** 虚线连线 = 只引用一句，不进入完整上下文。 */
+      edgeQuote: { strokeDasharray: '2 5', strokeWidth: 1.2, opacity: 0.55 },
       node: {
         position: 'absolute',
         display: 'flex',
@@ -266,6 +268,76 @@ window.__ModuleLoader__.load({
       return clean.length > limit ? `${clean.slice(0, limit)}…` : clean
     }
 
+    /** 连线的三种状态：实线=完整上游、虚线=只引用一句、断开=不进入上下文。 */
+    const EDGE_SOLID = 'solid'
+    const EDGE_DASHED = 'dashed'
+    const EDGE_CUT = 'cut'
+    const QUOTE_CHARS = 40
+
+    const edgeKeyOf = (parentId, childId) => `${parentId}->${childId}`
+
+    const edgeKindsFor = (doc, draft) => ({ ...(doc?.edgeKinds ?? {}), ...(draft ?? {}) })
+
+    const kindOfEdge = (table, parentId, childId) => {
+      const value = table === null || table === undefined ? undefined : table[edgeKeyOf(parentId, childId)]
+      return value === EDGE_DASHED || value === EDGE_CUT ? value : EDGE_SOLID
+    }
+
+    /**
+     * 「连线即上下文」的核心：从目标节点往上走，按每条线的状态组装上下文。
+     * 实线 → 上游整段问答；虚线 → 只留一句引用；断开 → 到此为止，上面都不进来。
+     * 语义内核，单独导出给测试验。
+     */
+    function composeContext(doc, nodeId, draft) {
+      const nodes = Array.isArray(doc?.nodes) ? doc.nodes : []
+      const byId = new Map(nodes.map((item) => [item.id, item]))
+      const start = byId.get(nodeId)
+      if (start === undefined) return { path: [], text: '', solid: 0, dashed: 0, cut: 0, chars: 0 }
+
+      const table = edgeKindsFor(doc, draft)
+      const chain = [{ node: start, mode: 'self' }]
+      let cursor = start
+      let cut = 0
+      const guard = new Set([start.id])
+      while (cursor?.parentId !== null && cursor?.parentId !== undefined && !guard.has(cursor.parentId)) {
+        const parent = byId.get(cursor.parentId)
+        if (parent === undefined) break
+        const mode = kindOfEdge(table, parent.id, cursor.id)
+        if (mode === EDGE_CUT) {
+          cut += 1
+          break
+        }
+        chain.unshift({ node: parent, mode })
+        guard.add(parent.id)
+        cursor = parent
+      }
+
+      const lines = []
+      let solid = 0
+      let dashed = 0
+      for (const [index, step] of chain.entries()) {
+        const body = step.node.aiSummary || step.node.summary || ''
+        if (step.mode === EDGE_DASHED) {
+          dashed += 1
+          const quote = body.length > QUOTE_CHARS ? `${body.slice(0, QUOTE_CHARS)}…` : body
+          lines.push(`${index + 1}. 引用《${step.node.title}》：${quote}`)
+        } else {
+          solid += 1
+          lines.push(`${index + 1}. 问：${step.node.title}\n   答：${body}`)
+        }
+      }
+
+      const text = [
+        '接着下面这条思考路径继续往下，别复述已经说过的内容：',
+        '',
+        ...lines,
+        '',
+        '请给出这一步的推进。',
+      ].join('\n')
+
+      return { path: chain.map((step) => step.node), text, solid, dashed, cut, chars: text.length }
+    }
+
     /**
      * 自上而下的思维导图布局：根在最上，子节点往下展开；
      * 叶子横向排开，父节点落在子节点中间。一条直链就是一根竖线，不占宽度。
@@ -273,7 +345,7 @@ window.__ModuleLoader__.load({
      * `positions` 是「视觉记忆」：用户拖过的泡泡位置优先于自动布局，
      * 记在会话树里，下次打开还在原处。
      */
-    function layoutTree(doc, collapsed, positions) {
+    function layoutTree(doc, collapsed, positions, edgeTable) {
       const nodes = Array.isArray(doc?.nodes) ? doc.nodes : []
       const pinned = positions !== null && typeof positions === 'object' ? positions : {}
       const byParent = new Map()
@@ -325,6 +397,9 @@ window.__ModuleLoader__.load({
         if (parent === undefined) continue
         edges.push({
           key: `${parent.node.id}->${item.node.id}`,
+          parentId: parent.node.id,
+          childId: item.node.id,
+          kind: kindOfEdge(edgeTable, parent.node.id, item.node.id),
           side: item.node.kind === 'side' || item.node.kind === 'follow-up',
           x1: parent.x + NODE_W / 2,
           y1: parent.y + NODE_H,
@@ -358,6 +433,8 @@ window.__ModuleLoader__.load({
       const [notice, setNotice] = useState(null)
       /** 拖动中的临时坐标：松手才写盘，拖动过程不打扰后端。 */
       const [dragPos, setDragPos] = useState({})
+      /** 连线状态的本地乐观副本：点了立刻变样，落盘在后台。 */
+      const [edgeDraft, setEdgeDraft] = useState({})
       /** 发送前预览：ThoughtDAG 的「先看清模型会读到什么，再发」。 */
       const [preview, setPreview] = useState(null)
       const dragRef = useRef(null)
@@ -409,8 +486,8 @@ window.__ModuleLoader__.load({
       }, [load, seeded])
 
       const graph = useMemo(
-        () => layoutTree(doc, collapsed, { ...(doc?.positions ?? {}), ...dragPos }),
-        [doc, collapsed, dragPos],
+        () => layoutTree(doc, collapsed, { ...(doc?.positions ?? {}), ...dragPos }, edgeKindsFor(doc, edgeDraft)),
+        [doc, collapsed, dragPos, edgeDraft],
       )
 
       // 1:1 画布：思维导图靠滚动查看，不缩放文字
@@ -464,28 +541,32 @@ window.__ModuleLoader__.load({
 
       /**
        * 从根到该节点的整条路径 —— 这就是 ThoughtDAG 说的「连线即上下文」：
-       * 一棵树上的祖先链天然构成那组连线，零误连。
+       * 线的状态决定上游进不进、进多少。
        */
       const buildPathText = useCallback((node) => {
-        const byId = new Map((doc?.nodes ?? []).map((item) => [item.id, item]))
-        const path = []
-        const guard = new Set()
-        let cursor = node
-        while (cursor !== null && cursor !== undefined && !guard.has(cursor.id)) {
-          guard.add(cursor.id)
-          path.unshift(cursor)
-          cursor = cursor.parentId === null || cursor.parentId === undefined ? null : byId.get(cursor.parentId)
-        }
-        const lines = path.map((item, index) => `${index + 1}. 问：${item.title}\n   答：${item.aiSummary || item.summary || ''}`)
-        const text = [
-          '接着下面这条思考路径继续往下，别复述已经说过的内容：',
-          '',
-          ...lines,
-          '',
-          '请给出这一步的推进。',
-        ].join('\n')
-        return { path, text }
-      }, [doc])
+        const built = composeContext(doc, node.id, edgeDraft)
+        return { path: built.path, text: built.text, solid: built.solid, dashed: built.dashed, cut: built.cut, chars: built.chars }
+      }, [doc, edgeDraft])
+
+      /** 点连线：实线 → 虚线 → 断开 → 实线。落盘在后台，失败只影响下次打开。 */
+      const cycleEdge = useCallback((parentId, childId) => {
+        const table = edgeKindsFor(doc, edgeDraft)
+        const current = kindOfEdge(table, parentId, childId)
+        const next = current === EDGE_SOLID ? EDGE_DASHED : current === EDGE_DASHED ? EDGE_CUT : EDGE_SOLID
+        const merged = { ...table, [edgeKeyOf(parentId, childId)]: next }
+        setEdgeDraft(merged)
+        setNotice(next === EDGE_CUT
+          ? '这条线断开：上游不再进入上下文'
+          : next === EDGE_DASHED
+            ? '改成虚线：上游只留一句引用'
+            : '改成实线：上游整段进入上下文')
+        fetch(`${API_ROOT}/edges`, {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ sessionId, edgeKinds: merged }),
+        }).catch(() => {})
+      }, [doc, edgeDraft, sessionId])
 
       /** 「从这里继续」：把这条路径当上下文，通过官方会话 API 排一句继续往下思考。 */
       const continueFrom = useCallback(async (node, textOverride) => {
@@ -698,11 +779,24 @@ window.__ModuleLoader__.load({
                 h(
                   'svg',
                   { width: graph.width, height: graph.height, style: { position: 'absolute', left: 0, top: 0, pointerEvents: 'none' } },
-                  graph.edges.map((edge) => h('path', {
-                    key: edge.key,
-                    d: edgePath(edge),
-                    style: edge.side ? { ...styles.edge, ...styles.edgeSide } : styles.edge,
-                  })),
+                  graph.edges
+                    .filter((edge) => edge.kind !== EDGE_CUT)
+                    .map((edge) => h('path', {
+                      key: edge.key,
+                      d: edgePath(edge),
+                      style: {
+                        ...styles.edge,
+                        ...(edge.side ? styles.edgeSide : {}),
+                        ...(edge.kind === EDGE_DASHED ? styles.edgeQuote : {}),
+                        pointerEvents: 'stroke',
+                        cursor: 'pointer',
+                      },
+                      onClick: (event) => {
+                        event.stopPropagation()
+                        cycleEdge(edge.parentId, edge.childId)
+                      },
+                      title: edge.kind === EDGE_DASHED ? '虚线：只引用一句（点击切成断开）' : '实线：完整上游上下文（点击切成虚线）',
+                    })),
                 ),
                 graph.placed.map((item) => h(
                   'div',
@@ -787,6 +881,9 @@ window.__ModuleLoader__.load({
                     nodeId: selectedNode.id,
                     count: built.path.length,
                     text: built.text,
+                    solid: built.solid,
+                    dashed: built.dashed,
+                    cut: built.cut,
                   }))
                 },
               }, '👁 上下文'),
@@ -796,7 +893,7 @@ window.__ModuleLoader__.load({
                 'div',
                 { style: styles.preview },
                 h('div', { style: styles.previewHead },
-                  `模型将读到 ${preview.count} 个泡泡 · ${preview.text.length} 字`),
+                  `模型将读到 ${preview.count} 个泡泡 · ${preview.text.length} 字 · 实线 ${preview.solid} / 虚线 ${preview.dashed}${preview.cut > 0 ? ' / 已断开' : ''}`),
                 h('pre', { style: styles.previewBody }, preview.text),
                 h('div', { style: { display: 'flex', gap: 6, marginTop: 6 } },
                   h('button', {
@@ -828,6 +925,11 @@ window.__ModuleLoader__.load({
     }
 
     return {
+      /** 给测试用的语义内核：连线状态 → 上下文。 */
+      composeContext,
+      EDGE_SOLID,
+      EDGE_DASHED,
+      EDGE_CUT,
       inject: ['slots', 'connection'],
       apply(ctx) {
         // 官方的 typed RPC（ctx.connection）——「继续」按钮就是走这条路，不自己拼 URL。
