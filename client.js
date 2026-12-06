@@ -829,6 +829,11 @@ window.__ModuleLoader__.load({
         setSelected(node.id)
         setTurn(null)
         setTurnError(null)
+        // 画布原生节点不是会话回合：answer 就存在节点上，不用去问 Host
+        if (typeof node.turn !== 'number') {
+          setTurn({ question: node.title, answer: node.answer ?? '' })
+          return
+        }
         try {
           const response = await fetch(`${API}turn/${encodeURIComponent(sessionId)}/${node.turn}`, { credentials: 'same-origin' })
           if (response.status === 409) {
@@ -966,6 +971,66 @@ window.__ModuleLoader__.load({
           setNotice(`发送失败：${String(failure?.message ?? failure)}`)
         }
       }, [askText, buildPathText, sessionId])
+
+      /**
+       * 多选发散：把选中的几支并成一份上下文（先给第一支设引用），
+       * 向模型问一次，答案落成「画布节点」挂在第一支下面。
+       */
+      const fanoutSelected = useCallback(async () => {
+        const question = askText.trim()
+        if (question === '') {
+          setNotice('先在输入框里写一句要问的')
+          return
+        }
+        const pickedIds = [...picked]
+        if (pickedIds.length === 0) {
+          setNotice('先 Shift 点选至少一个泡泡（第一个会成为它的父亲）')
+          return
+        }
+        const [first, ...rest] = pickedIds
+        const parent = (doc?.nodes ?? []).find((node) => node.id === first)
+        if (parent === undefined) return
+        try {
+          let currentDoc = doc
+          if (rest.length > 0) {
+            const arm = await fetch(`${API_ROOT}/refs`, {
+              method: 'POST',
+              credentials: 'same-origin',
+              headers: { 'content-type': 'application/json' },
+              body: JSON.stringify({
+                sessionId,
+                nodeId: first,
+                refs: [...new Set([...(parent.extraParents ?? []), ...rest])],
+              }),
+            })
+            const armed = await arm.json().catch(() => ({}))
+            if (!arm.ok) {
+              setNotice(`并支失败：${armed?.error ?? armed?.message ?? `HTTP ${arm.status}`}`)
+              return
+            }
+            currentDoc = armed
+            setDoc(armed)
+          }
+          const built = composeContext(currentDoc, first)
+          const response = await fetch(`${API_ROOT}/fanout`, {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ sessionId, parentId: first, question, contextText: built.text }),
+          })
+          const data = await response.json().catch(() => ({}))
+          if (!response.ok) {
+            setNotice(`发散失败：${data?.error ?? data?.message ?? `HTTP ${response.status}`}`)
+            return
+          }
+          setDoc(data)
+          setAskText('')
+          setPicked(new Set())
+          setNotice(`已用 ${built.path.length} 个泡泡的上下文问了一次，答案挂在 ${first} 下面`)
+        } catch (failure) {
+          setNotice(`发散失败：${String(failure?.message ?? failure)}`)
+        }
+      }, [askText, doc, picked, sessionId])
 
       /** 位置写盘：拖动松手时把整张位置表合并进去，视觉记忆就靠它。 */
       const savePositions = useCallback(async (patch) => {
@@ -1801,10 +1866,17 @@ window.__ModuleLoader__.load({
                 title: '带这一支的上下文提问；答案会挂在这颗泡泡下面',
                 onClick: () => askBranch(selectedNode),
               }, '问'),
+              picked.size > 0
+                ? h('button', {
+                  style: styles.continueBtn,
+                  title: '把选中的几支并成一份上下文，问一次，答案落成画布节点',
+                  onClick: fanoutSelected,
+                }, `⑃ 发散 ${picked.size}`)
+                : null,
             ),
             h('div', { style: { opacity: 0.5, fontSize: 11 } },
               [
-                `第 ${selectedNode.turn} 问`,
+                typeof selectedNode.turn === 'number' ? `第 ${selectedNode.turn} 问` : '画布生成',
                 formatDuration(selectedNode.durationMs),
                 selectedNode.tools > 0 ? `${selectedNode.tools} 次工具` : '',
               ].filter((part) => part !== '').join(' · ')),

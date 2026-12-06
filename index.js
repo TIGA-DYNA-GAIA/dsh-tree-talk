@@ -268,6 +268,37 @@ export function apply(ctx) {
     return parsed
   }
 
+  /**
+   * 画布原生生成：从选中的那一支（含它引用进来的支线）向模型问一次，
+   * 答案作为「画布节点」挂上去。它不是会话里的一回合，所以没有 turn，
+   * 但带完整 answer，详情面板照样能看。
+   */
+  const fanout = async (session, input) => {
+    if (llmRef === null || typeof llmRef.stream !== 'function') return { error: 'no-llm' }
+    const route = resolveRoute(session)
+    if (route === null) return { error: 'no-route' }
+    const question = String(input?.question ?? '').trim()
+    if (question === '') return { error: 'empty-question' }
+    const contextText = String(input?.contextText ?? '')
+
+    let answer = ''
+    try {
+      for await (const chunk of llmRef.stream({
+        provider: route.provider,
+        model: route.model,
+        maxTokens: 1024,
+        messages: [{ role: 'user', content: [{ type: 'text', text: `${contextText}\n\n请回答：${question}` }] }],
+      })) {
+        if (chunk?.type === 'text-delta') answer += chunk.text
+        else if (chunk?.type === 'finish') break
+      }
+    } catch (error) {
+      return { error: `llm-failed:${String(error?.message ?? error).slice(0, 80)}` }
+    }
+    if (answer.trim() === '') return { error: 'empty-output' }
+    return { answer: answer.trim(), question }
+  }
+
   const refineNode = (session, nodeId, question, answer) => {
     const key = `${session.id}:${nodeId}`
     if (refining.has(key)) return
@@ -392,6 +423,7 @@ export function apply(ctx) {
       setSide,
       refine: (session) => refineMissing(session, 2),
       suggest: suggestMeta,
+      fanout,
       storage: () => (domainStore === null ? 'json' : 'json+domain'),
     }),
   }))

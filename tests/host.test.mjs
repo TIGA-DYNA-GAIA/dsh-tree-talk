@@ -232,6 +232,49 @@ test('插件在回合中途被重载：只收到 turn/end，也要靠日志把�
   })
 })
 
+test('多选发散：用 llm 生成答案，落成画布节点（不占会话回合）', async () => {
+  await withHome(async (home) => {
+    const prompts = []
+    const llm = {
+      async *stream(options) {
+        prompts.push(options)
+        yield { type: 'text-delta', text: '画布生成的答案。' }
+        yield { type: 'finish' }
+      },
+    }
+    const { ctx, live, emit } = fakeCtx({ llm })
+    const events = timedTurn(1, '第一问', '第一答。')
+    const session = {
+      id: 'session-fanout',
+      snapshotEvents: () => events,
+      requestHeader: () => ({ config: { provider: 'p', model: 'm' } }),
+    }
+    live.set('session-fanout', session)
+    // 先造出 t1
+    for (const event of events) emit(session, event)
+    await waitFor(async () => (await readTree('session-fanout', home)).nodes.length === 1)
+
+    const res = fakeResponse()
+    await ctx.route.handler(postReq('/tree-talk/api/fanout', {
+      sessionId: 'session-fanout',
+      parentId: 't1',
+      question: '换个角度问一句',
+      contextText: '这一支的上下文',
+    }), res)
+    assert.equal(res.out.status, 200, '发散应该成功')
+    const doc = JSON.parse(res.out.body)
+    const node = doc.nodes.find((item) => item.kind === 'fanout')
+    assert.equal(node.parentId, 't1')
+    assert.equal(node.turn, null)
+    assert.equal(node.answer, '画布生成的答案。')
+    assert.ok(prompts.length > 0, 'llm 应该被调用过')
+    // 第一次调用是给回合做总结的，发散请求在后面
+    const fanoutPrompt = prompts.map((item) => String(item.messages[0].content[0].text)).find((text) => text.includes('这一支的上下文'))
+    assert.ok(fanoutPrompt, 'llm 应该收到发散请求')
+    assert.match(fanoutPrompt, /换个角度问一句/)
+  })
+})
+
 test('漏掉的回合会在读树时补上，且补漏是幂等的', async () => {
   await withHome(async (home) => {
     const { ctx, live } = fakeCtx()

@@ -175,6 +175,40 @@ test('GET /events 订阅后，写树立刻推给订阅者（SSE）', async () =>
   })
 })
 
+test('POST /fanout 落成画布节点；缺参数 400，模型失败 502', async () => {
+  await withHome(async () => {
+    await writeTree({
+      ...emptyDoc('s-fan'),
+      nodes: [{ id: 't1', parentId: null, turn: 1, kind: 'main', title: '根', summary: '根结论', brief: '' }],
+    })
+    const ok = makeApiHandler({ fanout: async () => ({ answer: '这是画布生成的答案。', question: '问' }) })
+    const res = fakeResponse()
+    await ok(streamRequest(`${API_PREFIX}/fanout`, {
+      sessionId: 's-fan',
+      parentId: 't1',
+      question: '多选发散问一句',
+      contextText: '上下文正文',
+    }), res)
+    assert.equal(res.out.status, 200)
+    const node = JSON.parse(res.out.body).nodes.find((item) => item.kind === 'fanout')
+    assert.ok(node, '应该多出一个 fanout 节点')
+    assert.equal(node.parentId, 't1')
+    assert.equal(node.turn, null, '画布节点没有会话回合号')
+    assert.equal(node.answer, '这是画布生成的答案。')
+    assert.equal(node.title, '多选发散问一句')
+
+    const missing = fakeResponse()
+    await ok(streamRequest(`${API_PREFIX}/fanout`, { sessionId: 's-fan', parentId: 't1' }), missing)
+    assert.equal(missing.out.status, 400)
+
+    const broken = makeApiHandler({ fanout: async () => ({ error: 'empty-output' }) })
+    const fail = fakeResponse()
+    await broken(streamRequest(`${API_PREFIX}/fanout`, { sessionId: 's-fan', parentId: 't1', question: '问' }), fail)
+    assert.equal(fail.out.status, 502)
+    assert.equal(JSON.parse(fail.out.body).error, 'empty-output')
+  })
+})
+
 test('POST /refs 设引用支线；引用自己或自己的下游会被拒', async () => {
   await withHome(async () => {
     await writeTree({
