@@ -175,6 +175,30 @@ test('GET /events 订阅后，写树立刻推给订阅者（SSE）', async () =>
   })
 })
 
+test('POST /fanout 支持 kind=why 与自定义标题（why 层）', async () => {
+  await withHome(async () => {
+    await writeTree({
+      ...emptyDoc('s-why'),
+      nodes: [{ id: 't1', parentId: null, turn: 1, kind: 'main', title: '根', summary: '根结论', brief: '' }],
+    })
+    const ok = makeApiHandler({ fanout: async () => ({ answer: '依据是上下文里的两条事实。', question: '为什么' }) })
+    const res = fakeResponse()
+    await ok(streamRequest(`${API_PREFIX}/fanout`, {
+      sessionId: 's-why',
+      parentId: 't1',
+      kind: 'why',
+      title: '为什么：这一步凭什么成立',
+      question: '这一步的结论凭什么成立？',
+      contextText: '上下文',
+    }), res)
+    assert.equal(res.out.status, 200)
+    const node = JSON.parse(res.out.body).nodes.find((item) => item.kind === 'why')
+    assert.ok(node, '应该多出一个 why 节点')
+    assert.equal(node.title, '为什么：这一步凭什么成立')
+    assert.equal(node.turn, null)
+  })
+})
+
 test('POST /nodes/regenerate：画布节点原地重写、旧答案留档、会话回合拒绝', async () => {
   await withHome(async () => {
     await writeTree({

@@ -292,7 +292,8 @@ export function apply(ctx) {
       for await (const chunk of llmRef.stream({
         provider: route.provider,
         model: route.model,
-        maxTokens: 1024,
+        // why 层要写「依据 / 推理链 / 不确定处」三段，1024 会被截在半句
+        maxTokens: 2048,
         messages: [{ role: 'user', content: [{ type: 'text', text: `${contextText}\n\n请回答：${question}` }] }],
       })) {
         if (chunk?.type === 'text-delta') answer += chunk.text

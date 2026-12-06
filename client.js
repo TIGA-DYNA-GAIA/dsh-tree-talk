@@ -1420,6 +1420,48 @@ window.__ModuleLoader__.load({
         }
       }, [exporter, runExport])
 
+      /**
+       * why 层：对这一步的结论追问「凭什么成立」。
+       * 和发散走同一条生成通路，只是问题固定、标题短一些。
+       */
+      const askWhy = useCallback(async (node) => {
+        const conclusion = String(node.aiSummary || node.summary || node.title || '').replace(/\s+/g, ' ').trim()
+        const built = composeContext(doc, node.id, edgeDraft)
+        const question = [
+          `这一步的结论是「${conclusion}」。`,
+          '它凭什么成立？请给出：',
+          '1. 依据（上下文里哪些内容支撑它）',
+          '2. 推理链（从依据到结论的关键判断）',
+          '3. 不确定的地方（证据不足就直说，不要补全）',
+        ].join('\n')
+        try {
+          setNotice('正在追问依据…')
+          const response = await fetch(`${API_ROOT}/fanout`, {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({
+              sessionId,
+              parentId: node.id,
+              kind: 'why',
+              title: `为什么：${conclusion.slice(0, 12)}`,
+              question,
+              contextText: built.text,
+            }),
+          })
+          const data = await response.json().catch(() => ({}))
+          if (!response.ok) {
+            setNotice(`追问失败：${data?.error ?? data?.message ?? `HTTP ${response.status}`}`)
+            return
+          }
+          setDoc(data)
+          const made = (data.nodes ?? []).filter((item) => item.kind === 'why').slice(-1)[0]
+          setNotice(made === undefined ? '追问已发出' : '依据已挂在这颗下面')
+        } catch (failure) {
+          setNotice(`追问失败：${String(failure?.message ?? failure)}`)
+        }
+      }, [doc, edgeDraft, sessionId])
+
       /** 画布节点重新生成：按现在的引用重问一次。 */
       const regenerateNode = useCallback(async (node) => {
         try {
@@ -2129,6 +2171,11 @@ window.__ModuleLoader__.load({
                   onClick: fanoutSelected,
                 }, `⑃ 发散 ${picked.size}`)
                 : null,
+              h('button', {
+                style: styles.continueBtn,
+                title: '对这一步的结论追问依据，答案挂在这颗下面',
+                onClick: () => askWhy(selectedNode),
+              }, '❓为什么'),
               typeof selectedNode.turn === 'number'
                 ? h('button', {
                   style: styles.continueBtn,

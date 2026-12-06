@@ -95,6 +95,15 @@ test('导出会标出来源：画布生成打标记、隐藏的不导、引用�
   assert.match(markdown, /⇢ 《旁支答。》 进入了 《画布答。》 的上下文/)
 })
 
+test('why 节点在导出里标「追问依据」，和画布发散区分开', () => {
+  const nodes = [
+    { id: 'a', parentId: null, turn: 1, title: '问一', summary: '答一。', brief: '' },
+    { id: 'w1', parentId: 'a', turn: null, kind: 'why', title: '为什么', summary: '依据有几条。', brief: '', answer: 'x' },
+  ]
+  const markdown = assembleNote({ nodes, qas: [], title: 'why 测试', category: '电源设计', summary: 's', source: 'DSH', path: 'p', date: '2026-12-06' })
+  assert.match(markdown, /- \*\*依据有几条。\*\* 〈追问依据〉/)
+})
+
 test('assembleNote 把分类、标题、树都写进笔记', () => {
   const markdown = assembleNote({
     nodes,
