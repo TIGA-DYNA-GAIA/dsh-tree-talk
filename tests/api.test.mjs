@@ -124,6 +124,33 @@ test('POST /layout 传空表就是「整理」：位置全清掉', async () => {
   })
 })
 
+test('GET /events 订阅后，写树立刻推给订阅者（SSE）', async () => {
+  await withHome(async () => {
+    const frames = []
+    const stream = {
+      status: 0,
+      headers: null,
+      writeHead(status, headers) { this.status = status; this.headers = headers },
+      write(chunk) { frames.push(chunk); return true },
+      end() {},
+    }
+    const req = { method: 'GET', url: `${API_PREFIX}/events?sessionId=s-live`, headers: {}, on() {} }
+    await handler(req, stream)
+    assert.equal(stream.status, 200)
+    assert.match(String(stream.headers['content-type']), /text\/event-stream/)
+    assert.ok(frames.some((frame) => frame.includes('connected')), '连上先发一帧握手')
+
+    const write = fakeResponse()
+    await handler(streamRequest(`${API_PREFIX}/layout`, { sessionId: 's-live', positions: { t1: { x: 8, y: 8 } } }), write)
+    assert.equal(write.out.status, 200)
+
+    const change = frames.find((frame) => frame.includes('event: change'))
+    assert.ok(change, '写完之后应该收到 change 帧')
+    const payload = JSON.parse(change.split('data: ')[1])
+    assert.deepEqual(payload.positions, { t1: { x: 8, y: 8 } })
+  })
+})
+
 test('POST /export：dryRun 只出预览，dryRun:false 才落盘', async () => {
   await withHome(async (home) => {
     const vault = join(home, 'vault')

@@ -10,7 +10,7 @@
 import { commitTurn, humanTextOf, nodesFromEvents, summaryOf, textOfMessage } from './lib/tree.js'
 import { readTree, writeTree } from './lib/store.js'
 import { ensureContextFp } from './lib/stale.js'
-import { makeApiHandler, API_PREFIX } from './lib/api.js'
+import { makeApiHandler, API_PREFIX, publish } from './lib/api.js'
 
 /** 硬依赖：路由要 webServer，回填要 sessions。 */
 export const inject = ['webServer', 'sessions']
@@ -36,6 +36,8 @@ export function apply(ctx) {
     const next = ensureContextFp(doc)
     docs.set(sessionId, Promise.resolve(next))
     await writeTree(next)
+    // 写完立刻推给所有开着的窗口，不用等前端下一次轮询
+    publish(sessionId, next)
     return next
   }
 

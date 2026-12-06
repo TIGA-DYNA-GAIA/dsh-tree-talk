@@ -585,12 +585,28 @@ window.__ModuleLoader__.load({
         let mounted = true
         const alive = () => mounted
         load(alive)
-        const timer = setInterval(() => load(alive), 3000)
+        // 兜底轮询放慢：实时靠下面的 SSE，这条只在推送断掉时补一刀
+        const timer = setInterval(() => load(alive), 15000)
         return () => {
           mounted = false
           clearInterval(timer)
         }
       }, [load, seeded])
+
+      /** 实时：Host 一写树就推过来，别的窗口改了这边立刻同步。 */
+      useEffect(() => {
+        if (!sessionId || typeof EventSource === 'undefined') return undefined
+        const source = new EventSource(`${API_ROOT}/events?sessionId=${encodeURIComponent(sessionId)}`)
+        source.addEventListener('change', (event) => {
+          try {
+            setDoc(JSON.parse(event.data))
+            setError(null)
+          } catch {
+            // 帧坏了就等下一次
+          }
+        })
+        return () => { source.close() }
+      }, [sessionId])
 
       const graph = useMemo(
         () => layoutTree(doc, collapsed, { ...(doc?.positions ?? {}), ...dragPos }, edgeKindsFor(doc, edgeDraft)),
