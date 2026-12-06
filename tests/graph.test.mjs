@@ -63,7 +63,7 @@ test('面板把树画成图：节点、emoji、连线都在', () => {
   assert.match(html, /第一句结论。/)
   assert.match(html, /旁支结论。/)
   assert.match(html, /<svg/, '应该有一层 SVG 画连线')
-  assert.equal((html.match(/<path/g) ?? []).length, 2, '两条边各一条 path')
+  assert.equal((html.match(/<path/g) ?? []).length, 4, '两条边各两条 path：一条透明命中层 + 一条可见连线')
   assert.match(html, /stroke-dasharray/, '旁支用虚线')
 })
 

@@ -781,22 +781,29 @@ window.__ModuleLoader__.load({
                   { width: graph.width, height: graph.height, style: { position: 'absolute', left: 0, top: 0, pointerEvents: 'none' } },
                   graph.edges
                     .filter((edge) => edge.kind !== EDGE_CUT)
-                    .map((edge) => h('path', {
-                      key: edge.key,
-                      d: edgePath(edge),
-                      style: {
-                        ...styles.edge,
-                        ...(edge.side ? styles.edgeSide : {}),
-                        ...(edge.kind === EDGE_DASHED ? styles.edgeQuote : {}),
-                        pointerEvents: 'stroke',
-                        cursor: 'pointer',
-                      },
-                      onClick: (event) => {
-                        event.stopPropagation()
-                        cycleEdge(edge.parentId, edge.childId)
-                      },
-                      title: edge.kind === EDGE_DASHED ? '虚线：只引用一句（点击切成断开）' : '实线：完整上游上下文（点击切成虚线）',
-                    })),
+                    .map((edge) => [
+                      // 透明的宽命中层：细线几乎点不中，这一条专门负责接点击。
+                      h('path', {
+                        key: `${edge.key}-hit`,
+                        d: edgePath(edge),
+                        style: { fill: 'none', stroke: 'transparent', strokeWidth: 14, pointerEvents: 'stroke', cursor: 'pointer' },
+                        onClick: (event) => {
+                          event.stopPropagation()
+                          cycleEdge(edge.parentId, edge.childId)
+                        },
+                      }),
+                      h('path', {
+                        key: edge.key,
+                        d: edgePath(edge),
+                        style: {
+                          ...styles.edge,
+                          ...(edge.side ? styles.edgeSide : {}),
+                          ...(edge.kind === EDGE_DASHED ? styles.edgeQuote : {}),
+                          pointerEvents: 'none',
+                        },
+                        title: edge.kind === EDGE_DASHED ? '虚线：只引用一句（点击切成断开）' : '实线：完整上游上下文（点击切成虚线）',
+                      }),
+                    ]),
                 ),
                 graph.placed.map((item) => h(
                   'div',
