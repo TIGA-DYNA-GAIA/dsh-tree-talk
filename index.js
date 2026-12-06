@@ -10,6 +10,7 @@
 import { commitTurn, humanTextOf, nodesFromEvents, summaryOf, textOfMessage } from './lib/tree.js'
 import { readTree, writeTree } from './lib/store.js'
 import { ensureContextFp } from './lib/stale.js'
+import { buildSuggestPrompt, parseSuggest } from './lib/suggest.js'
 import { makeApiHandler, API_PREFIX, publish } from './lib/api.js'
 
 /** 硬依赖：路由要 webServer，回填要 sessions。 */
@@ -178,6 +179,36 @@ export function apply(ctx) {
     return { summary, error: summary === '' ? `empty-output(${out.length})` : '' }
   }
 
+  /**
+   * 让模型给导出提元信息（标题/分类/标签/一句话）。
+   * 失败只返回 error，界面回退到默认值 —— 提建议不该挡住导出。
+   */
+  const suggestMeta = async (session, nodes, candidates) => {
+    if (llmRef === null || typeof llmRef.stream !== 'function') return { error: 'no-llm' }
+    const route = resolveRoute(session)
+    if (route === null) return { error: 'no-route' }
+    const prompt = buildSuggestPrompt({ nodes, candidates })
+    let out = ''
+    try {
+      for await (const chunk of llmRef.stream({
+        provider: route.provider,
+        model: route.model,
+        // 推理型模型的思考也算 token，给窄了会一个正文字都吐不出来
+        maxTokens: 1024,
+        messages: [{ role: 'user', content: [{ type: 'text', text: prompt }] }],
+      })) {
+        if (chunk?.type === 'text-delta') out += chunk.text
+        else if (chunk?.type === 'finish') break
+      }
+    } catch (error) {
+      return { error: `llm-failed:${String(error?.message ?? error).slice(0, 80)}` }
+    }
+    if (out.trim() === '') return { error: 'empty-output' }
+    const parsed = parseSuggest(out, candidates)
+    if (parsed === null) return { error: `unparsable(${out.slice(0, 80)})` }
+    return parsed
+  }
+
   const refineNode = (session, nodeId, question, answer) => {
     const key = `${session.id}:${nodeId}`
     if (refining.has(key)) return
@@ -282,6 +313,7 @@ export function apply(ctx) {
       backfill,
       setSide,
       refine: (session) => refineMissing(session, 2),
+      suggest: suggestMeta,
     }),
   }))
 }

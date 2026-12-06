@@ -124,6 +124,30 @@ test('POST /layout 传空表就是「整理」：位置全清掉', async () => {
   })
 })
 
+test('POST /suggest 返回模型建议与候选分类；空树 400', async () => {
+  await withHome(async () => {
+    await writeTree({
+      ...emptyDoc('s-sug'),
+      nodes: [{ id: 't1', parentId: null, title: '问', summary: '答', brief: '' }],
+    })
+    const custom = makeApiHandler({
+      suggest: async () => ({ title: '反激调试', category: '电源设计', tags: ['电源', '调试'], summary: '一句话总结' }),
+    })
+    const res = fakeResponse()
+    await custom(streamRequest(`${API_PREFIX}/suggest`, { sessionId: 's-sug' }), res)
+    assert.equal(res.out.status, 200)
+    const body = JSON.parse(res.out.body)
+    assert.equal(body.title, '反激调试')
+    assert.equal(body.category, '电源设计')
+    assert.deepEqual(body.tags, ['电源', '调试'])
+    assert.ok(Array.isArray(body.candidates), '要把候选一起带回来，前端好校验')
+
+    const empty = fakeResponse()
+    await custom(streamRequest(`${API_PREFIX}/suggest`, { sessionId: 's-none' }), empty)
+    assert.equal(empty.out.status, 400)
+  })
+})
+
 test('GET /events 订阅后，写树立刻推给订阅者（SSE）', async () => {
   await withHome(async () => {
     const frames = []

@@ -883,6 +883,7 @@ window.__ModuleLoader__.load({
             category: options.category ?? '',
             project: options.project ?? '',
             title: options.title ?? '',
+            tags: Array.isArray(options.tags) ? options.tags : undefined,
             dryRun: options.dryRun !== false,
           }),
         })
@@ -896,7 +897,7 @@ window.__ModuleLoader__.load({
           const meta = await (await fetch(`${API_ROOT}/export/meta`, { credentials: 'same-origin' })).json()
           const category = (meta.topics ?? [])[0] ?? ''
           const preview = await runExport({ axis: 'topic', category, dryRun: true })
-          setExporter({ meta, axis: 'topic', category, title: preview.title ?? '', preview, error: null })
+          setExporter({ meta, axis: 'topic', category, title: preview.title ?? '', tags: [], preview, error: null, suggesting: false })
         } catch (failure) {
           setNotice(`导出没跑通：${String(failure?.message ?? failure)}`)
         }
@@ -910,6 +911,7 @@ window.__ModuleLoader__.load({
             axis: merged.axis,
             category: merged.category,
             title: merged.title,
+            tags: merged.tags,
             dryRun: true,
           })
           setExporter((prev) => (prev === null ? prev : { ...prev, preview, title: preview.title ?? prev.title }))
@@ -918,10 +920,39 @@ window.__ModuleLoader__.load({
         }
       }, [exporter, runExport])
 
+      /** 让模型提一份笔记元信息；它给不出来就保留现状，不挡导出。 */
+      const suggestExport = useCallback(async () => {
+        if (exporter === null) return
+        setExporter({ ...exporter, suggesting: true, error: null })
+        try {
+          const scopeIds = picked.size > 0 ? [...picked] : (selected === null ? [] : [selected])
+          const response = await fetch(`${API_ROOT}/suggest`, {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ sessionId, nodeIds: scopeIds }),
+          })
+          const data = await response.json().catch(() => ({}))
+          if (!response.ok || typeof data?.title !== 'string' || data.title === '') {
+            setExporter((prev) => (prev === null ? prev : { ...prev, suggesting: false, error: `模型没给出建议：${data?.error ?? data?.message ?? 'unknown'}` }))
+            return
+          }
+          setExporter((prev) => (prev === null ? prev : { ...prev, suggesting: false }))
+          await applyExporter({
+            title: data.title,
+            category: data.category !== '' && data.category !== undefined ? data.category : undefined,
+            tags: Array.isArray(data.tags) ? data.tags : [],
+          })
+          setNotice(`模型建议：${data.title}${data.summary ? ` · ${data.summary}` : ''}`)
+        } catch (failure) {
+          setExporter((prev) => (prev === null ? prev : { ...prev, suggesting: false, error: String(failure?.message ?? failure) }))
+        }
+      }, [applyExporter, exporter, picked, selected, sessionId])
+
       const commitExport = useCallback(async () => {
         if (exporter === null) return
         try {
-          const result = await runExport({ axis: exporter.axis, category: exporter.category, title: exporter.title, dryRun: false })
+          const result = await runExport({ axis: exporter.axis, category: exporter.category, title: exporter.title, tags: exporter.tags, dryRun: false })
           setExporter({ ...exporter, preview: result, error: null })
           setNotice(`已写进库：${result.relPath}`)
         } catch (failure) {
@@ -1097,7 +1128,15 @@ window.__ModuleLoader__.load({
             h('div', { style: styles.previewHead },
               exporter.preview === null
                 ? '正在准备预览…'
-                : `目标：${exporter.preview.target?.dir ?? '?'}${exporter.preview.target?.isNew === true ? '（新目录）' : ''} · ${exporter.preview.nodeCount} 个泡泡`),
+                : `目标：${exporter.preview.target?.dir ?? '?'}${exporter.preview.target?.isNew === true ? '（新目录）' : ''} · ${exporter.preview.nodeCount} 个泡泡` +
+                  (Array.isArray(exporter.tags) && exporter.tags.length > 0 ? ` · 标签 ${exporter.tags.join('/')}` : '')),
+            h('div', { style: { display: 'flex', gap: 6 } },
+              h('button', {
+                style: styles.continueBtn,
+                onClick: suggestExport,
+                title: '让模型读这段思考，给出标题、分类和标签',
+              }, exporter.suggesting === true ? '✨ 想…' : '✨ 让模型建议'),
+            ),
             exporter.preview === null ? null : h('pre', { style: styles.previewBody }, exporter.preview.markdown),
             exporter.error === null ? null : h('div', { style: styles.staleNote }, exporter.error),
           ),
