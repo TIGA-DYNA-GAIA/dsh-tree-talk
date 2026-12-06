@@ -247,6 +247,19 @@ window.__ModuleLoader__.load({
         color: 'var(--dsw-alias-state-warn-primary, #b8860b)',
         margin: '2px 0 4px',
       },
+      /** 这棵树最贵的一步：琥珀色描边 + 右上角沙漏。 */
+      nodeCostly: {
+        borderColor: 'var(--dsw-alias-state-warn-primary, #d9a441)',
+        boxShadow: '0 0 0 1px var(--dsw-alias-state-warn-primary, #d9a441)',
+      },
+      costBadge: {
+        position: 'absolute',
+        top: 4,
+        left: 5,
+        fontSize: 9,
+        lineHeight: 1,
+        opacity: 0.75,
+      },
       node: {
         position: 'absolute',
         zIndex: 2,
@@ -464,6 +477,22 @@ window.__ModuleLoader__.load({
     }
 
     /**
+     * 这棵树里「最贵的一步」。
+     * 有耗时就比耗时；全都没耗时（老节点）才退回比工具次数。
+     * 两种量纲不混着比。
+     */
+    function pickCostliest(nodes) {
+      const list = Array.isArray(nodes) ? nodes : []
+      const withDuration = list.filter((node) => Number.isFinite(node.durationMs) && node.durationMs > 0)
+      if (withDuration.length > 0) {
+        return withDuration.reduce((best, node) => (node.durationMs > best.durationMs ? node : best), withDuration[0])
+      }
+      const withTools = list.filter((node) => Number.isFinite(node.tools) && node.tools > 0)
+      if (withTools.length === 0) return null
+      return withTools.reduce((best, node) => (node.tools > best.tools ? node : best), withTools[0])
+    }
+
+    /**
      * 搜索：标题、本地摘要、AI 摘要，任一处命中就算。
      * 空查询等于「全命中」，这样界面不用为两种状态写两套逻辑。
      */
@@ -654,6 +683,7 @@ window.__ModuleLoader__.load({
 
       const matches = useMemo(() => matchNodes(doc?.nodes, query), [doc, query])
       const matchList = useMemo(() => (doc?.nodes ?? []).filter((node) => matches.has(node.id)), [doc, matches])
+      const costliest = useMemo(() => pickCostliest(doc?.nodes), [doc])
 
       const graph = useMemo(
         () => layoutTree(doc, collapsed, { ...(doc?.positions ?? {}), ...dragPos }, edgeKindsFor(doc, edgeDraft)),
@@ -1172,7 +1202,11 @@ window.__ModuleLoader__.load({
           { style: styles.head },
           h('span', null, '🌳'),
           h('span', { style: styles.title }, 'TreeTalk'),
-          h('span', { style: styles.count }, `${doc?.nodes?.length ?? 0} 个泡泡`),
+          h('span', { style: styles.count },
+            `${doc?.nodes?.length ?? 0} 个泡泡` +
+            (costliest === null
+              ? ''
+              : ` · 最贵 ${formatDuration(costliest.durationMs) || `${costliest.tools} 次工具`}`)),
           h('button', {
             style: styles.iconBtn,
             onClick: () => setScale((current) => Math.max(0.4, Math.round((current - 0.1) * 10) / 10)),
@@ -1439,6 +1473,7 @@ window.__ModuleLoader__.load({
                       ...(item.node.kind === 'side' ? styles.nodeSide : {}),
                       ...(selected === item.node.id ? styles.nodeActive : {}),
                       ...(picked.has(item.node.id) ? styles.nodePicked : {}),
+                      ...(costliest !== null && costliest.id === item.node.id ? styles.nodeCostly : {}),
                       ...(query !== '' && !matches.has(item.node.id) ? styles.nodeDim : {}),
                       ...(hoverId === item.node.id ? styles.nodeHover : {}),
                     },
@@ -1490,6 +1525,12 @@ window.__ModuleLoader__.load({
                       style: styles.staleDot,
                       title: '上下文已变：这条答案是对着旧上游写的',
                     })
+                    : null,
+                  costliest !== null && costliest.id === item.node.id
+                    ? h('span', {
+                      style: styles.costBadge,
+                      title: `这棵树最贵的一步：${formatDuration(item.node.durationMs) || `${item.node.tools} 次工具`}`,
+                    }, '⏱')
                     : null,
                 )),
                 hoverNode === null
@@ -1572,6 +1613,9 @@ window.__ModuleLoader__.load({
               ? h('div', { style: styles.staleNote },
                 '⚠ 上下文已变：这条答案是对着旧上游写的，点「👁 上下文」看现在会发什么')
               : null,
+            costliest !== null && costliest.id === selectedNode.id
+              ? h('div', { style: styles.staleNote }, '⏱ 这棵树最贵的一步')
+              : null,
             turnError !== null
               ? errorRow(turnError, () => pick(selectedNode))
               : turn === null
@@ -1593,6 +1637,7 @@ window.__ModuleLoader__.load({
       composeContext,
       matchNodes,
       formatDuration,
+      pickCostliest,
       EDGE_SOLID,
       EDGE_DASHED,
       EDGE_CUT,

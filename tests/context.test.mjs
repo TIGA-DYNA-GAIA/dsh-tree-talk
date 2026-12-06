@@ -103,3 +103,25 @@ test('耗时格式化：秒/分/毫秒，不知道就留空', () => {
   assert.equal(mod.formatDuration(3500), '3.5s')
   assert.equal(mod.formatDuration(125000), '2m5s')
 })
+
+test('最贵的一步：有耗时就比耗时', () => {
+  const nodes = [
+    { id: 'a', durationMs: 1000, tools: 40 },
+    { id: 'b', durationMs: 9000, tools: 2 },
+    { id: 'c', durationMs: 3000, tools: 10 },
+  ]
+  assert.equal(mod.pickCostliest(nodes).id, 'b')
+})
+
+test('最贵的一步：全都没耗时才退回比工具次数，两种量纲不混比', () => {
+  const nodes = [
+    { id: 'a', tools: 3 },
+    { id: 'b', tools: 12 },
+  ]
+  assert.equal(mod.pickCostliest(nodes).id, 'b')
+})
+
+test('没有任何代价数据时返回 null，界面不标', () => {
+  assert.equal(mod.pickCostliest([{ id: 'a' }]), null)
+  assert.equal(mod.pickCostliest([]), null)
+})
