@@ -102,6 +102,31 @@ export function apply(ctx) {
     return () => { llmRef = null }
   })
 
+  /**
+   * 「思考层」用的模型：走官方 agentDefaultModel 的默认选择，
+   * 拿不到才退回会话当前所用模型。这样树页的总结不依赖某次对话选了什么。
+   */
+  let defaultModel = null
+  ctx.inject(['agentDefaultModel'], (injected) => {
+    const svc = injected.get('agentDefaultModel')
+    defaultModel = () => {
+      try {
+        return svc?.currentSelection?.() ?? null
+      } catch {
+        return null
+      }
+    }
+    return () => { defaultModel = null }
+  })
+
+  const resolveRoute = (session) => {
+    const preferred = typeof defaultModel === 'function' ? defaultModel() : null
+    if (preferred !== null && typeof preferred?.provider === 'string' && typeof preferred?.model === 'string') return preferred
+    const config = session?.requestHeader?.()?.config
+    if (config !== null && config !== undefined && typeof config.provider === 'string') return config
+    return null
+  }
+
   const cleanSummary = (text) => {
     const first = String(text ?? '')
       .split(/\r?\n/)
@@ -114,8 +139,8 @@ export function apply(ctx) {
   /** 用当前会话的模型把这轮问答压成一句短结论；失败要说清原因，方便排查。 */
   const summarize = async (session, question, answer) => {
     if (llmRef === null || typeof llmRef.stream !== 'function') return { summary: '', error: 'no-llm' }
-    const route = session?.requestHeader?.()?.config
-    if (route === undefined || route === null || typeof route.provider !== 'string') return { summary: '', error: 'no-route' }
+    const route = resolveRoute(session)
+    if (route === null) return { summary: '', error: 'no-route' }
     const prompt = [
       '把这轮问答压成一句不超过 18 个汉字的中文结论，只输出结论本身。',
       '不要引号、不要“回答/结论：”前缀、不要句号开头。',

@@ -23,8 +23,7 @@ const mod = loaded.factory((name) => (name === 'react' ? React : require(name)))
 function components() {
   const captured = {}
   const services = {
-    sidebarRightTabs: { register: () => () => {} },
-    sidebarRight: { openTab: () => {} },
+    connection: { api: { sessions: { prompt: async () => ({ result: { ok: true } }) } } },
   }
   const fakeCtx = {
     inject(_deps, callback) {
@@ -53,7 +52,7 @@ const doc = {
 }
 
 test('面板把树画成图：节点、emoji、连线都在', () => {
-  const Panel = components()['sidebar.right.pane.tab']
+  const Panel = components()['conversation.view']
   assert.equal(typeof Panel, 'function')
 
   const html = renderToStaticMarkup(React.createElement(Panel, { sessionId: 'session-x', initialDoc: doc }))
@@ -69,7 +68,7 @@ test('面板把树画成图：节点、emoji、连线都在', () => {
 })
 
 test('没有节点时给空状态，不画空图', () => {
-  const Panel = components()['sidebar.right.pane.tab']
+  const Panel = components()['conversation.view']
   const html = renderToStaticMarkup(React.createElement(Panel, { sessionId: 'session-x', initialDoc: { nodes: [] } }))
   assert.match(html, /问一个问题，根就开始长/)
   assert.doesNotMatch(html, /<svg/)

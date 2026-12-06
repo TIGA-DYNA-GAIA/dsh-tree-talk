@@ -20,7 +20,8 @@ window.__ModuleLoader__.load({
     const GAP_X = 30
     const GAP_Y = 34
 
-    let openTreeTab = () => {}
+    /** 宿主官方的 typed RPC（ctx.connection）。拿不到就说明这台机器没接上，功能降级但界面不崩。 */
+    let rpcRef = null
 
     const styles = {
       wrap: { display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0, fontSize: 12.5, lineHeight: 1.5 },
@@ -83,6 +84,24 @@ window.__ModuleLoader__.load({
         padding: '3px 8px',
         fontSize: 11.5,
         cursor: 'pointer',
+      },
+      continueBtn: {
+        flex: '0 0 auto',
+        background: 'transparent',
+        border: '1px solid var(--dsw-alias-border-l2, #c9c9d2)',
+        color: 'inherit',
+        borderRadius: 8,
+        padding: '3px 8px',
+        fontSize: 11.5,
+        cursor: 'pointer',
+      },
+      notice: {
+        margin: '0 10px 6px',
+        padding: '4px 8px',
+        borderRadius: 8,
+        background: 'var(--dsw-alias-bg-layer-2, #f4f4f7)',
+        fontSize: 11.5,
+        opacity: 0.85,
       },
       inner: { position: 'relative' },
       edge: {
@@ -307,6 +326,7 @@ window.__ModuleLoader__.load({
       const [selected, setSelected] = useState(null)
       const [turn, setTurn] = useState(null)
       const [turnError, setTurnError] = useState(null)
+      const [notice, setNotice] = useState(null)
       const [hoverId, setHoverId] = useState(null)
       const [hoverTurn, setHoverTurn] = useState(null)
       const [hoverClosing, setHoverClosing] = useState(false)
@@ -404,6 +424,48 @@ window.__ModuleLoader__.load({
           )
         }
       }, [sessionId])
+
+      /**
+       * 「从这里继续」：把根到这颗泡泡的整条路径当作上下文，通过官方会话 API
+       * 排一句继续往下思考。ThoughtDAG 的思路是「连线决定模型看到什么」，
+       * 这里先把最小可用版做出来：一棵树上的祖先链就是那组连线。
+       */
+      const continueFrom = useCallback(async (node) => {
+        const sessionsApi = rpcRef?.api?.sessions
+        if (sessionsApi === undefined || typeof sessionsApi.prompt !== 'function') {
+          setNotice('没接上会话 API（connection 未就绪），刷新一次页面再试')
+          return
+        }
+        const byId = new Map((doc?.nodes ?? []).map((item) => [item.id, item]))
+        const path = []
+        const guard = new Set()
+        let cursor = node
+        while (cursor !== null && cursor !== undefined && !guard.has(cursor.id)) {
+          guard.add(cursor.id)
+          path.unshift(cursor)
+          cursor = cursor.parentId === null || cursor.parentId === undefined ? null : byId.get(cursor.parentId)
+        }
+        const lines = path.map((item, index) => `${index + 1}. 问：${item.title}\n   答：${item.aiSummary || item.summary || ''}`)
+        const text = [
+          '接着下面这条思考路径继续往下，别复述已经说过的内容：',
+          '',
+          ...lines,
+          '',
+          '请给出这一步的推进。',
+        ].join('\n')
+        try {
+          const envelope = await sessionsApi.prompt({
+            sessionId,
+            mode: 'queue',
+            content: [{ type: 'text', text }],
+          })
+          const result = envelope?.result
+          if (result?.ok === true) setNotice(`已把 ${path.length} 个泡泡的路径作为上下文排进输入队列`)
+          else setNotice(`发送失败：${result?.error?.message ?? 'unknown'}`)
+        } catch (failure) {
+          setNotice(`发送失败：${String(failure?.message ?? failure)}`)
+        }
+      }, [doc, sessionId])
 
       const selectedNode = selected === null ? null : (doc?.nodes ?? []).find((node) => node.id === selected) ?? null
       const hoverNode = hoverId === null ? null : (doc?.nodes ?? []).find((node) => node.id === hoverId) ?? null
@@ -515,6 +577,14 @@ window.__ModuleLoader__.load({
             h('span', { style: styles.sideText }, `🌿 旁支：下一问挂在《${anchorNode?.summary || anchorNode?.title || '…'}》下，问完自动回主干`),
             h('button', { style: styles.sideCancel, onClick: cancelSide }, '取消'),
           ),
+        notice === null
+          ? null
+          : h(
+            'div',
+            { style: styles.notice },
+            notice,
+            h('button', { style: styles.iconBtn, onClick: () => setNotice(null), title: '关掉' }, '×'),
+          ),
         error !== null
           ? errorRow(error, () => load(() => true))
           : null,
@@ -603,6 +673,11 @@ window.__ModuleLoader__.load({
                 title: '把下一问挂成这颗的旁支',
                 onClick: () => (pending?.anchorId === selectedNode.id ? cancelSide() : armSide(selectedNode.id)),
               }, pending?.anchorId === selectedNode.id ? '取消旁支' : '🌿 插一句'),
+              h('button', {
+                style: styles.continueBtn,
+                title: '把从根到这儿的路径作为上下文，继续往下问',
+                onClick: () => continueFrom(selectedNode),
+              }, '↩ 继续'),
             ),
             h('div', { style: { opacity: 0.5, fontSize: 11 } }, `第 ${selectedNode.turn} 问`),
             turnError !== null
@@ -621,72 +696,22 @@ window.__ModuleLoader__.load({
       )
     }
 
-    function HeaderButton() {
-      return h(
-        'button',
-        {
-          type: 'button',
-          title: 'TreeTalk 树',
-          style: {
-            background: 'none',
-            border: 'none',
-            cursor: 'pointer',
-            color: 'inherit',
-            padding: '2px 6px',
-            borderRadius: 6,
-            fontSize: 13,
-            lineHeight: 1.2,
-          },
-          onClick: () => openTreeTab(),
-        },
-        '🌳',
-      )
-    }
-
     return {
-      inject: ['slots', 'sidebarRightTabs', 'sidebarRight'],
+      inject: ['slots', 'connection'],
       apply(ctx) {
-        ctx.inject(['sidebarRightTabs', 'sidebarRight'], (injected) => {
-          const tabs = injected.get('sidebarRightTabs')
-          const right = injected.get('sidebarRight')
-          if (!tabs) return
-          openTreeTab = (options) => {
-            try {
-              right?.openTab?.(TAB_KIND, options)
-            } catch {
-              // 右栏不可用时静默
-            }
-          }
-
-          const disposeTab = tabs.register({
-            id: TAB_ID,
-            kind: TAB_KIND,
-            title: () => '🌳 TreeTalk',
-            guide: [{
-              id: TAB_KIND,
-              order: 40,
-              title: () => '🌳 思考树',
-              description: () => '把这段对话画成一棵树',
-            }],
-          })
-
-          const disposeBody = ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register({
-            name: 'sidebar.right.pane.tab',
-            key: TAB_ID,
-          }, TreePanel))
-
-          return () => {
-            disposeBody()
-            disposeTab()
-          }
+        // 官方的 typed RPC（ctx.connection）——「继续」按钮就是走这条路，不自己拼 URL。
+        ctx.inject(['connection'], (injected) => {
+          rpcRef = injected.get('connection') ?? null
+          return () => { rpcRef = null }
         })
 
-        ctx.slots.inject('conversation.session.header.utilities', () => ctx.slots.register({
-          name: 'conversation.session.header.utilities',
-          id: 'tree-talk',
+        // 在对话区单开一页：和聊天 / 轨迹 / 上下文并列的切换页，不再是右栏抽屉。
+        ctx.slots.inject('conversation.view', () => ctx.slots.register({
+          name: 'conversation.view',
+          id: 'tree',
           order: 40,
-          label: 'TreeTalk',
-        }, HeaderButton))
+          label: () => '🌳 树',
+        }, TreePanel))
       },
     }
   },
