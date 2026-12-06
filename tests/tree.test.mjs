@@ -119,6 +119,47 @@ test('nodesFromEvents 跳过只有注入上下文的回合', () => {
   assert.equal(tree.nodes[0].title, '真正的问题')
 })
 
+test('nodesFromEvents 记下每回合的耗时与工具次数', () => {
+  const events = [
+    { type: 'user/message', seq: 1, time: 1000, data: { role: 'user', content: [{ type: 'text', text: '问题' }] } },
+    { type: 'turn/start', seq: 2, time: 1000, data: { turn: 1 } },
+    { type: 'tool/call', seq: 3, time: 1500, data: { callId: 'c1', name: 'read' } },
+    { type: 'tool/call', seq: 4, time: 1600, data: { callId: 'c2', name: 'bash' } },
+    { type: 'assistant/message', seq: 5, time: 4000, data: { turn: 1, message: { role: 'assistant', content: [{ type: 'text', text: '答案。' }] } } },
+    { type: 'turn/end', seq: 6, time: 4500, data: { turn: 1, reason: { kind: 'completed' } } },
+  ]
+  const { tree } = nodesFromEvents(events)
+  assert.equal(tree.nodes.length, 1)
+  assert.equal(tree.nodes[0].tools, 2)
+  assert.equal(tree.nodes[0].durationMs, 3500)
+})
+
+test('没有时间戳时耗时为 0，不瞎算', () => {
+  const events = [
+    { type: 'user/message', seq: 1, data: { role: 'user', content: [{ type: 'text', text: '问题' }] } },
+    { type: 'assistant/message', seq: 2, data: { turn: 1, message: { role: 'assistant', content: [{ type: 'text', text: '答案。' }] } } },
+    { type: 'turn/end', seq: 3, data: { turn: 1, reason: { kind: 'completed' } } },
+  ]
+  const { tree } = nodesFromEvents(events)
+  assert.equal(tree.nodes[0].durationMs, 0)
+  assert.equal(tree.nodes[0].tools, 0)
+})
+
+test('commitTurn 会把耗时和工具次数落进节点', () => {
+  const tree = commitTurn(emptyTree(), {
+    id: 't1',
+    turn: 1,
+    userSeq: 1,
+    assistantSeq: 2,
+    text: '问',
+    summary: '答',
+    durationMs: 1234,
+    tools: 3,
+  })
+  assert.equal(tree.nodes[0].durationMs, 1234)
+  assert.equal(tree.nodes[0].tools, 3)
+})
+
 test('nodesFromEvents 可以接着已有树继续长', () => {
   const seed = commitTurn(emptyTree(), { id: 't1', turn: 1, userSeq: 1, assistantSeq: 2, text: '老问题' })
   const events = [

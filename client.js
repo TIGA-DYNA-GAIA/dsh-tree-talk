@@ -454,6 +454,15 @@ window.__ModuleLoader__.load({
       return { path: chain.map((step) => step.node), text, solid, dashed, cut, chars: text.length }
     }
 
+    /** 毫秒 → 人看的短时长（0 表示不知道，就返回空串）。 */
+    const formatDuration = (ms) => {
+      if (!Number.isFinite(ms) || ms <= 0) return ''
+      if (ms < 1000) return `${Math.round(ms)}ms`
+      if (ms < 60000) return `${(ms / 1000).toFixed(1)}s`
+      const minutes = Math.floor(ms / 60000)
+      return `${minutes}m${Math.round((ms % 60000) / 1000)}s`
+    }
+
     /**
      * 搜索：标题、本地摘要、AI 摘要，任一处命中就算。
      * 空查询等于「全命中」，这样界面不用为两种状态写两套逻辑。
@@ -1433,7 +1442,13 @@ window.__ModuleLoader__.load({
                       ...(query !== '' && !matches.has(item.node.id) ? styles.nodeDim : {}),
                       ...(hoverId === item.node.id ? styles.nodeHover : {}),
                     },
-                    title: `${item.node.title}\n（拖动可摆位置 · 双击看原文 · Shift 点选来成组）`,
+                    title: [
+                      item.node.title,
+                      [formatDuration(item.node.durationMs), item.node.tools > 0 ? `${item.node.tools} 次工具` : '']
+                        .filter((part) => part !== '')
+                        .join(' · '),
+                      '（拖动可摆位置 · 双击看原文 · Shift 点选来成组）',
+                    ].filter((part) => part !== '').join('\n'),
                     onClick: (event) => {
                       if (event.shiftKey) {
                         setPicked((prev) => {
@@ -1547,7 +1562,12 @@ window.__ModuleLoader__.load({
                 ),
               )
               : null,
-            h('div', { style: { opacity: 0.5, fontSize: 11 } }, `第 ${selectedNode.turn} 问`),
+            h('div', { style: { opacity: 0.5, fontSize: 11 } },
+              [
+                `第 ${selectedNode.turn} 问`,
+                formatDuration(selectedNode.durationMs),
+                selectedNode.tools > 0 ? `${selectedNode.tools} 次工具` : '',
+              ].filter((part) => part !== '').join(' · ')),
             selectedNode.stale === true
               ? h('div', { style: styles.staleNote },
                 '⚠ 上下文已变：这条答案是对着旧上游写的，点「👁 上下文」看现在会发什么')
@@ -1572,6 +1592,7 @@ window.__ModuleLoader__.load({
       /** 给测试用的语义内核：连线状态 → 上下文。 */
       composeContext,
       matchNodes,
+      formatDuration,
       EDGE_SOLID,
       EDGE_DASHED,
       EDGE_CUT,

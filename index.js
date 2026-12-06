@@ -257,7 +257,7 @@ export function apply(ctx) {
       const text = humanTextOf(event.data)
       const existing = pending.get(sessionId)
       if (existing === undefined) {
-        pending.set(sessionId, { userSeq: event.seq, text })
+        pending.set(sessionId, { userSeq: event.seq, text, startedAt: event.time ?? Date.now(), tools: 0 })
       } else if (existing.text === '' && text !== '') {
         existing.userSeq = event.seq
         existing.text = text
@@ -267,6 +267,12 @@ export function apply(ctx) {
 
     const current = pending.get(sessionId)
     if (current === undefined) return
+
+    // 这一回合调了几次工具：用来标「哪一步最贵」
+    if (event.type === 'tool/call') {
+      current.tools = (current.tools ?? 0) + 1
+      return
+    }
 
     if (event.type === 'assistant/message') {
       current.assistantSeq = event.seq
@@ -286,6 +292,8 @@ export function apply(ctx) {
     enqueue(sessionId, async () => {
       const doc = await docFor(sessionId)
       const side = doc.pendingSide ?? null
+      const endedAt = event.time ?? Date.now()
+      const startedAt = typeof current.startedAt === 'number' ? current.startedAt : 0
       const tree = commitTurn(doc, {
         id: `t${turn}`,
         turn,
@@ -295,7 +303,9 @@ export function apply(ctx) {
         assistantSeq: current.assistantSeq,
         text: current.text,
         summary: summaryOf(current.answer),
-        createdAt: event.time ?? Date.now(),
+        createdAt: endedAt,
+        durationMs: startedAt > 0 && endedAt > startedAt ? endedAt - startedAt : 0,
+        tools: current.tools ?? 0,
       })
       // 旁支问完自动回主干：焦点回到主干游标，待挂状态清空
       const merged = { ...doc, ...tree, pendingSide: null, focus: tree.trunkCursor }

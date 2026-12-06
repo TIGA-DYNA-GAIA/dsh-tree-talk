@@ -95,3 +95,11 @@ test('搜索：英文不区分大小写', () => {
   assert.equal(mod.matchNodes(nodes, 'treetalk').size, 1)
   assert.equal(mod.matchNodes(nodes, 'TREETALK').size, 1)
 })
+
+test('耗时格式化：秒/分/毫秒，不知道就留空', () => {
+  assert.equal(mod.formatDuration(0), '')
+  assert.equal(mod.formatDuration(undefined), '')
+  assert.equal(mod.formatDuration(320), '320ms')
+  assert.equal(mod.formatDuration(3500), '3.5s')
+  assert.equal(mod.formatDuration(125000), '2m5s')
+})
