@@ -148,6 +148,21 @@ test('最贵的一步：全都没耗时才退回比工具次数，两种量纲�
   assert.equal(mod.pickCostliest(nodes).id, 'b')
 })
 
+test('画布尺寸：便签/分组能被拖到树外面，画布要跟着变大', () => {
+  const graph = { width: 400, height: 300 }
+  assert.deepEqual(mod.canvasExtent(graph, [], []), { width: 400, height: 300 })
+  const grown = mod.canvasExtent(graph, [{ x: 3000, y: 2000, w: 200, h: 90 }], [])
+  assert.equal(grown.width, 3216)
+  assert.equal(grown.height, 2106)
+  const both = mod.canvasExtent(graph, [], [{ x: 900, y: 50, w: 300, h: 200 }])
+  assert.equal(both.width, 1216)
+})
+
+test('画布尺寸：坐标坏掉的物件被忽略，不会把画布撑爆', () => {
+  const graph = { width: 400, height: 300 }
+  assert.deepEqual(mod.canvasExtent(graph, [{ x: undefined, y: 10 }, { x: NaN, y: 10 }], []), { width: 400, height: 300 })
+})
+
 test('「问这一支」的正文 = 上下文 + 我的问题', () => {
   const built = mod.composeContext(doc, 'c')
   const text = mod.buildAskPrompt(built.text, '那散热怎么算？')

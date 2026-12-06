@@ -81,6 +81,16 @@ test('便签与分组框会画在画布上', () => {
   assert.match(html, /第一组/, '分组标题要渲染出来')
 })
 
+test('便签拖到树范围之外，画布也要盖住它', () => {
+  const Panel = components()['conversation.view']
+  const html = renderToStaticMarkup(React.createElement(Panel, {
+    sessionId: 'session-x',
+    initialDoc: { ...doc, notes: [{ id: 'n1', x: 3000, y: 20, w: 200, h: 90, text: '很远的便签' }] },
+  }))
+  assert.match(html, /width:\s*3216px/, '画布宽度要算到便签右边缘')
+  assert.match(html, /很远的便签/)
+})
+
 test('没有节点时给空状态，不画空图', () => {
   const Panel = components()['conversation.view']
   const html = renderToStaticMarkup(React.createElement(Panel, { sessionId: 'session-x', initialDoc: { nodes: [] } }))

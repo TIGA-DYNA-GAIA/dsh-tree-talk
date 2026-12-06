@@ -502,6 +502,25 @@ window.__ModuleLoader__.load({
       return { path, text, solid, dashed, cut, refs, chars: text.length }
     }
 
+    /**
+     * 画布要装得下便签和分组框 —— 它们可以被拖到树范围之外，
+     * 只按树的尺寸算宽高，远处那张便签就点不到了。
+     */
+    function canvasExtent(graph, notes, groups) {
+      let width = graph.width
+      let height = graph.height
+      for (const item of [...(notes ?? []), ...(groups ?? [])]) {
+        const x = Number(item?.x)
+        const y = Number(item?.y)
+        if (!Number.isFinite(x) || !Number.isFinite(y)) continue
+        const w = Number.isFinite(item?.w) ? item.w : NODE_W
+        const h = Number.isFinite(item?.h) ? item.h : NODE_H
+        width = Math.max(width, x + w + 16)
+        height = Math.max(height, y + h + 16)
+      }
+      return { width, height }
+    }
+
     /** 「问这一支」真正发出去的正文：这一支的上下文 + 你这句话。 */
     const buildAskPrompt = (contextText, question) => `${contextText}\n\n我的问题：${question}`
 
@@ -739,6 +758,8 @@ window.__ModuleLoader__.load({
       }, [sessionId])
 
       const matches = useMemo(() => matchNodes(doc?.nodes, query), [doc, query])
+      const notes = canvasDraft.notes ?? doc?.notes ?? []
+      const groups = canvasDraft.groups ?? doc?.groups ?? []
       const matchList = useMemo(() => (doc?.nodes ?? []).filter((node) => matches.has(node.id)), [doc, matches])
       const costliest = useMemo(() => pickCostliest(doc?.nodes), [doc])
 
@@ -746,6 +767,7 @@ window.__ModuleLoader__.load({
         () => layoutTree(doc, collapsed, { ...(doc?.positions ?? {}), ...dragPos }, edgeKindsFor(doc, edgeDraft)),
         [doc, collapsed, dragPos, edgeDraft],
       )
+      const extent = useMemo(() => canvasExtent(graph, notes, groups), [graph, notes, groups])
 
       /** 把某个泡泡滚到视口里（搜索跳转用）。 */
       const focusNode = useCallback((node) => {
@@ -961,9 +983,6 @@ window.__ModuleLoader__.load({
         setDragPos({})
       }, [dragPos, sessionId])
 
-      const notes = canvasDraft.notes ?? doc?.notes ?? []
-      const groups = canvasDraft.groups ?? doc?.groups ?? []
-
       /** 画布物件整表落盘。 */
       const saveCanvas = useCallback((nextNotes, nextGroups) => {
         setCanvasDraft({ notes: nextNotes, groups: nextGroups })
@@ -976,17 +995,18 @@ window.__ModuleLoader__.load({
       }, [sessionId])
 
       const addNote = useCallback(() => {
-        const offset = scrollRef.current === null ? 0 : scrollRef.current.scrollLeft
+        // 视口偏移是「屏幕像素」，要除回缩放比例才是画布坐标
+        const offset = scrollRef.current === null ? 0 : scrollRef.current.scrollLeft / (scale || 1)
         const note = {
           id: `n${Date.now().toString(36)}`,
-          x: Math.max(8, offset + 16),
+          x: Math.max(8, Math.round(offset + 16)),
           y: 8,
           w: 200,
           h: 92,
           text: '',
         }
         saveCanvas([...notes, note], groups)
-      }, [groups, notes, saveCanvas])
+      }, [groups, notes, saveCanvas, scale])
 
       /** 把 Shift 多选（或当前选中）的泡泡圈成一个组框。 */
       const groupPicked = useCallback(() => {
@@ -1490,14 +1510,14 @@ window.__ModuleLoader__.load({
               { style: styles.canvas, ref: scrollRef },
               h(
                 'div',
-                { style: { position: 'relative', width: graph.width * scale, height: graph.height * scale } },
+                { style: { position: 'relative', width: extent.width * scale, height: extent.height * scale } },
                 h(
                   'div',
                   {
                     style: {
                       ...styles.inner,
-                      width: graph.width,
-                      height: graph.height,
+                      width: extent.width,
+                      height: extent.height,
                       transform: `scale(${scale})`,
                       transformOrigin: 'top left',
                       cursor: 'grab',
@@ -1818,6 +1838,7 @@ window.__ModuleLoader__.load({
       formatDuration,
       pickCostliest,
       buildAskPrompt,
+      canvasExtent,
       EDGE_SOLID,
       EDGE_DASHED,
       EDGE_CUT,
