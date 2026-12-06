@@ -11,7 +11,8 @@ window.__ModuleLoader__.load({
     const h = React.createElement
     const { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } = React
 
-    const API = '/tree-talk/api/session/'
+    const API_ROOT = '/tree-talk/api'
+    const API = `${API_ROOT}/session/`
     const TAB_KIND = 'tree-talk'
     const TAB_ID = 'dsh-tree-talk'
 
@@ -102,6 +103,23 @@ window.__ModuleLoader__.load({
         background: 'var(--dsw-alias-bg-layer-2, #f4f4f7)',
         fontSize: 11.5,
         opacity: 0.85,
+      },
+      preview: {
+        marginTop: 6,
+        padding: '6px 8px',
+        border: '1px solid var(--dsw-alias-border-l1, #e3e3ea)',
+        borderRadius: 8,
+        background: 'var(--dsw-alias-bg-layer-2, #f7f7fa)',
+      },
+      previewHead: { fontSize: 11, opacity: 0.6, marginBottom: 4 },
+      previewBody: {
+        margin: 0,
+        fontSize: 11,
+        lineHeight: 1.5,
+        whiteSpace: 'pre-wrap',
+        maxHeight: 160,
+        overflow: 'auto',
+        fontFamily: 'inherit',
       },
       inner: { position: 'relative' },
       edge: {
@@ -251,9 +269,13 @@ window.__ModuleLoader__.load({
     /**
      * 自上而下的思维导图布局：根在最上，子节点往下展开；
      * 叶子横向排开，父节点落在子节点中间。一条直链就是一根竖线，不占宽度。
+     *
+     * `positions` 是「视觉记忆」：用户拖过的泡泡位置优先于自动布局，
+     * 记在会话树里，下次打开还在原处。
      */
-    function layoutTree(doc, collapsed) {
+    function layoutTree(doc, collapsed, positions) {
       const nodes = Array.isArray(doc?.nodes) ? doc.nodes : []
+      const pinned = positions !== null && typeof positions === 'object' ? positions : {}
       const byParent = new Map()
       for (const node of nodes) {
         const key = node.parentId ?? '__root__'
@@ -264,6 +286,8 @@ window.__ModuleLoader__.load({
       const placed = []
       let cursorX = 0
       let maxDepth = 0
+      let maxX = 0
+      let maxY = 0
 
       const visit = (node, depth) => {
         const children = collapsed.has(node.id) ? [] : byParent.get(node.id) ?? []
@@ -276,11 +300,16 @@ window.__ModuleLoader__.load({
           x = (xs[0] + xs[xs.length - 1]) / 2
         }
         maxDepth = Math.max(maxDepth, depth)
+        const saved = pinned[node.id]
+        const itemX = saved !== null && saved !== undefined && typeof saved.x === 'number' ? saved.x : x
+        const itemY = saved !== null && saved !== undefined && typeof saved.y === 'number' ? saved.y : depth * (NODE_H + GAP_Y)
+        maxX = Math.max(maxX, itemX)
+        maxY = Math.max(maxY, itemY)
         placed.push({
           node,
           depth,
-          x,
-          y: depth * (NODE_H + GAP_Y),
+          x: itemX,
+          y: itemY,
           childCount: children.length,
         })
         return x
@@ -307,8 +336,8 @@ window.__ModuleLoader__.load({
       return {
         placed,
         edges,
-        width: Math.max(cursorX - GAP_X, NODE_W) + 8,
-        height: (maxDepth + 1) * (NODE_H + GAP_Y) + 8,
+        width: Math.max(maxX + NODE_W, cursorX - GAP_X, NODE_W) + 8,
+        height: Math.max(maxY + NODE_H, (maxDepth + 1) * (NODE_H + GAP_Y)) + 8,
       }
     }
 
@@ -327,6 +356,11 @@ window.__ModuleLoader__.load({
       const [turn, setTurn] = useState(null)
       const [turnError, setTurnError] = useState(null)
       const [notice, setNotice] = useState(null)
+      /** 拖动中的临时坐标：松手才写盘，拖动过程不打扰后端。 */
+      const [dragPos, setDragPos] = useState({})
+      /** 发送前预览：ThoughtDAG 的「先看清模型会读到什么，再发」。 */
+      const [preview, setPreview] = useState(null)
+      const dragRef = useRef(null)
       const [hoverId, setHoverId] = useState(null)
       const [hoverTurn, setHoverTurn] = useState(null)
       const [hoverClosing, setHoverClosing] = useState(false)
@@ -374,7 +408,10 @@ window.__ModuleLoader__.load({
         }
       }, [load, seeded])
 
-      const graph = useMemo(() => layoutTree(doc, collapsed), [doc, collapsed])
+      const graph = useMemo(
+        () => layoutTree(doc, collapsed, { ...(doc?.positions ?? {}), ...dragPos }),
+        [doc, collapsed, dragPos],
+      )
 
       // 1:1 画布：思维导图靠滚动查看，不缩放文字
       useLayoutEffect(() => {
@@ -426,16 +463,10 @@ window.__ModuleLoader__.load({
       }, [sessionId])
 
       /**
-       * 「从这里继续」：把根到这颗泡泡的整条路径当作上下文，通过官方会话 API
-       * 排一句继续往下思考。ThoughtDAG 的思路是「连线决定模型看到什么」，
-       * 这里先把最小可用版做出来：一棵树上的祖先链就是那组连线。
+       * 从根到该节点的整条路径 —— 这就是 ThoughtDAG 说的「连线即上下文」：
+       * 一棵树上的祖先链天然构成那组连线，零误连。
        */
-      const continueFrom = useCallback(async (node) => {
-        const sessionsApi = rpcRef?.api?.sessions
-        if (sessionsApi === undefined || typeof sessionsApi.prompt !== 'function') {
-          setNotice('没接上会话 API（connection 未就绪），刷新一次页面再试')
-          return
-        }
+      const buildPathText = useCallback((node) => {
         const byId = new Map((doc?.nodes ?? []).map((item) => [item.id, item]))
         const path = []
         const guard = new Set()
@@ -453,11 +484,22 @@ window.__ModuleLoader__.load({
           '',
           '请给出这一步的推进。',
         ].join('\n')
+        return { path, text }
+      }, [doc])
+
+      /** 「从这里继续」：把这条路径当上下文，通过官方会话 API 排一句继续往下思考。 */
+      const continueFrom = useCallback(async (node, textOverride) => {
+        const sessionsApi = rpcRef?.api?.sessions
+        if (sessionsApi === undefined || typeof sessionsApi.prompt !== 'function') {
+          setNotice('没接上会话 API（connection 未就绪），刷新一次页面再试')
+          return
+        }
+        const { path, text } = buildPathText(node)
         try {
           const envelope = await sessionsApi.prompt({
             sessionId,
             mode: 'queue',
-            content: [{ type: 'text', text }],
+            content: [{ type: 'text', text: textOverride ?? text }],
           })
           const result = envelope?.result
           if (result?.ok === true) setNotice(`已把 ${path.length} 个泡泡的路径作为上下文排进输入队列`)
@@ -465,7 +507,46 @@ window.__ModuleLoader__.load({
         } catch (failure) {
           setNotice(`发送失败：${String(failure?.message ?? failure)}`)
         }
-      }, [doc, sessionId])
+      }, [buildPathText, sessionId])
+
+      /** 位置写盘：拖动松手时把整张位置表合并进去，视觉记忆就靠它。 */
+      const savePositions = useCallback(async (patch) => {
+        setDoc((prev) => {
+          if (prev === null) return prev
+          const merged = { ...(prev.positions ?? {}), ...dragPos, ...patch }
+          fetch(`${API_ROOT}/layout`, {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ sessionId, positions: merged }),
+          }).catch(() => {})
+          return { ...prev, positions: merged }
+        })
+        setDragPos({})
+      }, [dragPos, sessionId])
+
+      const onNodePointerDown = (event, item) => {
+        if (event.button !== 0) return
+        event.stopPropagation()
+        dragRef.current = { id: item.node.id, px: event.clientX, py: event.clientY, x: item.x, y: item.y }
+      }
+
+      const onNodePointerMove = (event) => {
+        const drag = dragRef.current
+        if (drag === null) return
+        const step = 8
+        const nextX = Math.round((drag.x + (event.clientX - drag.px) / scale) / step) * step
+        const nextY = Math.round((drag.y + (event.clientY - drag.py) / scale) / step) * step
+        setDragPos((prev) => ({ ...prev, [drag.id]: { x: Math.max(0, nextX), y: Math.max(0, nextY) } }))
+      }
+
+      const onNodePointerUp = () => {
+        const drag = dragRef.current
+        if (drag === null) return
+        dragRef.current = null
+        const moved = dragPos[drag.id]
+        if (moved !== undefined) savePositions({ [drag.id]: moved })
+      }
 
       const selectedNode = selected === null ? null : (doc?.nodes ?? []).find((node) => node.id === selected) ?? null
       const hoverNode = hoverId === null ? null : (doc?.nodes ?? []).find((node) => node.id === hoverId) ?? null
@@ -567,6 +648,21 @@ window.__ModuleLoader__.load({
           h('span', null, '🌳'),
           h('span', { style: styles.title }, 'TreeTalk'),
           h('span', { style: styles.count }, `${doc?.nodes?.length ?? 0} 个泡泡`),
+          h('button', {
+            style: styles.iconBtn,
+            onClick: () => setScale((current) => Math.max(0.4, Math.round((current - 0.1) * 10) / 10)),
+            title: '缩小',
+          }, '−'),
+          h('button', {
+            style: styles.iconBtn,
+            onClick: () => setScale((current) => Math.min(2, Math.round((current + 0.1) * 10) / 10)),
+            title: '放大',
+          }, '+'),
+          h('button', {
+            style: styles.iconBtn,
+            onClick: () => setScale(1),
+            title: '复位到 100%',
+          }, `${Math.round(scale * 100)}%`),
           h('button', { style: styles.iconBtn, onClick: () => { setDoc(null); setError(null); load(() => true) }, title: '刷新' }, '⟳'),
         ),
         pending === null
@@ -620,11 +716,15 @@ window.__ModuleLoader__.load({
                       ...(selected === item.node.id ? styles.nodeActive : {}),
                       ...(hoverId === item.node.id ? styles.nodeHover : {}),
                     },
-                    title: `${item.node.title}\n（双击看原文）`,
+                    title: `${item.node.title}\n（拖动可摆位置 · 双击看原文）`,
                     onClick: () => setSelected(item.node.id),
                     onDoubleClick: () => pick(item.node),
                     onMouseEnter: () => openHover(item.node),
                     onMouseLeave: closeHover,
+                    onPointerDown: (event) => onNodePointerDown(event, item),
+                    onPointerMove: onNodePointerMove,
+                    onPointerUp: onNodePointerUp,
+                    onPointerCancel: onNodePointerUp,
                   },
                   h('span', { style: styles.emoji }, emojiOf(item.node)),
                   h(
@@ -678,7 +778,38 @@ window.__ModuleLoader__.load({
                 title: '把从根到这儿的路径作为上下文，继续往下问',
                 onClick: () => continueFrom(selectedNode),
               }, '↩ 继续'),
+              h('button', {
+                style: styles.continueBtn,
+                title: '先看看模型会读到什么，再决定发不发',
+                onClick: () => {
+                  const built = buildPathText(selectedNode)
+                  setPreview((current) => (current !== null && current.nodeId === selectedNode.id ? null : {
+                    nodeId: selectedNode.id,
+                    count: built.path.length,
+                    text: built.text,
+                  }))
+                },
+              }, '👁 上下文'),
             ),
+            preview !== null && preview.nodeId === selectedNode.id
+              ? h(
+                'div',
+                { style: styles.preview },
+                h('div', { style: styles.previewHead },
+                  `模型将读到 ${preview.count} 个泡泡 · ${preview.text.length} 字`),
+                h('pre', { style: styles.previewBody }, preview.text),
+                h('div', { style: { display: 'flex', gap: 6, marginTop: 6 } },
+                  h('button', {
+                    style: styles.continueBtn,
+                    onClick: () => continueFrom(selectedNode),
+                  }, '就按这个发出去'),
+                  h('button', {
+                    style: styles.continueBtn,
+                    onClick: () => setPreview(null),
+                  }, '算了'),
+                ),
+              )
+              : null,
             h('div', { style: { opacity: 0.5, fontSize: 11 } }, `第 ${selectedNode.turn} 问`),
             turnError !== null
               ? errorRow(turnError, () => pick(selectedNode))

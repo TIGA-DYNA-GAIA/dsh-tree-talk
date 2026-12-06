@@ -47,6 +47,50 @@ test('不是 GET 就 405', async () => {
   assert.equal(res.out.status, 405)
 })
 
+/** 一个最小的可读请求流：监听器一注册 'end' 就异步把 body 推出去。 */
+function streamRequest(url, body) {
+  const listeners = new Map()
+  const payload = Buffer.from(JSON.stringify(body), 'utf8')
+  const req = {
+    method: 'POST',
+    url,
+    headers: {},
+    on(event, fn) {
+      if (!listeners.has(event)) listeners.set(event, [])
+      listeners.get(event).push(fn)
+      if (event === 'end') {
+        queueMicrotask(() => {
+          for (const emit of listeners.get('data') ?? []) emit(payload)
+          for (const emit of listeners.get('end') ?? []) emit()
+        })
+      }
+      return req
+    },
+  }
+  return req
+}
+
+test('POST /layout 把位置写进树（视觉记忆）', async () => {
+  await withHome(async () => {
+    const res = fakeResponse()
+    await handler(streamRequest(`${API_PREFIX}/layout`, { sessionId: 's-layout', positions: { t1: { x: 24, y: 96 } } }), res)
+    assert.equal(res.out.status, 200)
+    assert.equal(JSON.parse(res.out.body).count, 1)
+
+    const read = fakeResponse()
+    await handler({ method: 'GET', url: `${API_PREFIX}/session/s-layout` }, read)
+    assert.deepEqual(JSON.parse(read.out.body).positions, { t1: { x: 24, y: 96 } })
+  })
+})
+
+test('POST /layout 少了位置就 400，不会写坏树', async () => {
+  await withHome(async () => {
+    const res = fakeResponse()
+    await handler(streamRequest(`${API_PREFIX}/layout`, { sessionId: 's-layout' }), res)
+    assert.equal(res.out.status, 400)
+  })
+})
+
 test('会话 id 里带斜杠也能读（完整 id 的 %2F）', async () => {
   await withHome(async () => {
     const id = '--D-OneDrive-ws--/session-abc'
@@ -58,8 +102,7 @@ test('会话 id 里带斜杠也能读（完整 id 的 %2F）', async () => {
   })
 })
 
-test('/health 报出最近命中的请求（自证路由真的被调到）', async () => {
-  await withHome(async () => {
+test('/health 报出最近命中的请求（自证路由真的被调到）', async () => {  await withHome(async () => {
     const first = fakeResponse()
     await handler({ method: 'GET', url: `${API_PREFIX}/session/s-health`, headers: { 'user-agent': 'probe/1' } }, first)
     assert.equal(first.out.status, 200)
