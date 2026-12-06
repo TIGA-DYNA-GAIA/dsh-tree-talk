@@ -45,6 +45,18 @@ test('分类：造出来的名字不会被接受', () => {
   assert.equal(matchCategory('', candidates), '')
 })
 
+test('候选里没有的分类：当作「新分类」提议，而不是丢掉', () => {
+  const parsed = parseSuggest('{"title":"插件开发","category":"软件与工具","tags":["开发"]}', candidates)
+  assert.equal(parsed.category, '软件与工具')
+  assert.equal(parsed.categoryIsNew, true, '界面要能标出「写进库才会建目录」')
+})
+
+test('命中候选时不算新分类', () => {
+  const parsed = parseSuggest('{"title":"反激","category":"电源设计"}', candidates)
+  assert.equal(parsed.category, candidates[0])
+  assert.equal(parsed.categoryIsNew, false)
+})
+
 test('标签最多留 4 个，空的丢掉', () => {
   const parsed = parseSuggest('{"title":"x","tags":["a","","b","c","d","e"]}', candidates)
   assert.deepEqual(parsed.tags, ['a', 'b', 'c', 'd'])

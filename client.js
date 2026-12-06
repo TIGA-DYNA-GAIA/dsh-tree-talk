@@ -940,10 +940,11 @@ window.__ModuleLoader__.load({
           setExporter((prev) => (prev === null ? prev : { ...prev, suggesting: false }))
           await applyExporter({
             title: data.title,
-            category: data.category !== '' && data.category !== undefined ? data.category : undefined,
+            ...(data.category !== '' && data.category !== undefined ? { category: data.category } : {}),
+            categoryIsNew: data.categoryIsNew === true,
             tags: Array.isArray(data.tags) ? data.tags : [],
           })
-          setNotice(`模型建议：${data.title}${data.summary ? ` · ${data.summary}` : ''}`)
+          setNotice(`模型建议：${data.title}${data.categoryIsNew === true ? `（新分类「${data.category}」，写进库才会建目录）` : ''}${data.summary ? ` · ${data.summary}` : ''}`)
         } catch (failure) {
           setExporter((prev) => (prev === null ? prev : { ...prev, suggesting: false, error: String(failure?.message ?? failure) }))
         }
@@ -1120,15 +1121,21 @@ window.__ModuleLoader__.load({
               h('select', {
                 value: exporter.category,
                 style: styles.exportInput,
-                onChange: (event) => applyExporter({ category: event.target.value }),
-              }, (exporter.meta.topics ?? []).map((name) => h('option', { key: name, value: name }, name))),
+                onChange: (event) => applyExporter({
+                  category: event.target.value,
+                  categoryIsNew: !(exporter.meta.topics ?? []).includes(event.target.value),
+                }),
+              }, ((exporter.meta.topics ?? []).includes(exporter.category) || exporter.category === ''
+                ? (exporter.meta.topics ?? [])
+                : [...(exporter.meta.topics ?? []), exporter.category]
+              ).map((name) => h('option', { key: name, value: name }, name))),
               h('button', { style: styles.continueBtn, onClick: commitExport }, '写进库'),
               h('button', { style: styles.continueBtn, onClick: () => setExporter(null) }, '关掉'),
             ),
             h('div', { style: styles.previewHead },
               exporter.preview === null
                 ? '正在准备预览…'
-                : `目标：${exporter.preview.target?.dir ?? '?'}${exporter.preview.target?.isNew === true ? '（新目录）' : ''} · ${exporter.preview.nodeCount} 个泡泡` +
+                : `目标：${exporter.preview.target?.dir ?? '?'}${exporter.preview.target?.isNew === true ? ' · 会新建这个目录' : ''} · ${exporter.preview.nodeCount} 个泡泡` +
                   (Array.isArray(exporter.tags) && exporter.tags.length > 0 ? ` · 标签 ${exporter.tags.join('/')}` : '')),
             h('div', { style: { display: 'flex', gap: 6 } },
               h('button', {
