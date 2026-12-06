@@ -324,6 +324,15 @@ window.__ModuleLoader__.load({
         lineHeight: 1,
         opacity: 0.75,
       },
+      /** 人标的可信度：右下角一个小记号 */
+      verdictBadge: {
+        position: 'absolute',
+        bottom: 2,
+        right: 5,
+        fontSize: 9,
+        lineHeight: 1,
+        opacity: 0.85,
+      },
       node: {
         position: 'absolute',
         zIndex: 2,
@@ -1420,10 +1429,28 @@ window.__ModuleLoader__.load({
         }
       }, [exporter, runExport])
 
-      /**
-       * why 层：对这一步的结论追问「凭什么成立」。
-       * 和发散走同一条生成通路，只是问题固定、标题短一些。
-       */
+      /** 结论可信度：成立 / 存疑 / 清掉。 */
+      const setVerdict = useCallback(async (node, verdict) => {
+        try {
+          const response = await fetch(`${API_ROOT}/nodes/verdict`, {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ sessionId, nodeId: node.id, verdict }),
+          })
+          const data = await response.json().catch(() => ({}))
+          if (!response.ok) {
+            setNotice(`没标上：${data?.error ?? data?.message ?? `HTTP ${response.status}`}`)
+            return
+          }
+          setDoc(data)
+          setNotice(verdict === 'solid' ? '标成「成立」' : verdict === 'shaky' ? '标成「存疑」' : '已清掉标记')
+        } catch (failure) {
+          setNotice(`没标上：${String(failure?.message ?? failure)}`)
+        }
+      }, [sessionId])
+
+      /** why 层：对这一步的结论追问「凭什么成立」。 */
       const askWhy = useCallback(async (node) => {
         const conclusion = String(node.aiSummary || node.summary || node.title || '').replace(/\s+/g, ' ').trim()
         const built = composeContext(doc, node.id, edgeDraft)
@@ -2060,6 +2087,17 @@ window.__ModuleLoader__.load({
                       title: `这棵树最贵的一步：${formatDuration(item.node.durationMs) || `${item.node.tools} 次工具`}`,
                     }, '⏱')
                     : null,
+                  item.node.verdict === 'solid' || item.node.verdict === 'shaky'
+                    ? h('span', {
+                      style: {
+                        ...styles.verdictBadge,
+                        color: item.node.verdict === 'solid'
+                          ? 'var(--dsw-alias-state-success-primary, #2e7d32)'
+                          : 'var(--dsw-alias-state-warn-primary, #b57a12)',
+                      },
+                      title: item.node.verdict === 'solid' ? '人标：结论成立' : '人标：证据不足 / 存疑',
+                    }, item.node.verdict === 'solid' ? '✔' : '⚠')
+                    : null,
                 )),
                 hoverNode === null
                   ? null
@@ -2176,6 +2214,16 @@ window.__ModuleLoader__.load({
                 title: '对这一步的结论追问依据，答案挂在这颗下面',
                 onClick: () => askWhy(selectedNode),
               }, '❓为什么'),
+              h('button', {
+                style: styles.continueBtn,
+                title: selectedNode.verdict === 'solid' ? '点一下取消「成立」' : '标成结论成立',
+                onClick: () => setVerdict(selectedNode, selectedNode.verdict === 'solid' ? '' : 'solid'),
+              }, selectedNode.verdict === 'solid' ? '✔ 成立 ✓' : '✔ 成立'),
+              h('button', {
+                style: styles.continueBtn,
+                title: selectedNode.verdict === 'shaky' ? '点一下取消「存疑」' : '标成证据不足',
+                onClick: () => setVerdict(selectedNode, selectedNode.verdict === 'shaky' ? '' : 'shaky'),
+              }, selectedNode.verdict === 'shaky' ? '⚠ 存疑 ✓' : '⚠ 存疑'),
               typeof selectedNode.turn === 'number'
                 ? h('button', {
                   style: styles.continueBtn,

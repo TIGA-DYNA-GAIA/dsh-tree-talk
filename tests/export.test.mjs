@@ -95,6 +95,19 @@ test('导出会标出来源：画布生成打标记、隐藏的不导、引用�
   assert.match(markdown, /⇢ 《旁支答。》 进入了 《画布答。》 的上下文/)
 })
 
+test('人标的可信度写进笔记：〔成立〕/〔存疑〕', () => {
+  const nodes = [
+    { id: 'a', parentId: null, turn: 1, title: '问一', summary: '答一。', brief: '', verdict: 'solid' },
+    { id: 'b', parentId: 'a', turn: 2, title: '问二', summary: '答二。', brief: '', verdict: 'shaky' },
+    { id: 'c', parentId: 'b', turn: 3, title: '问三', summary: '答三。', brief: '' },
+  ]
+  const markdown = assembleNote({ nodes, qas: [], title: '可信度', category: '电源设计', summary: 's', source: 'DSH', path: 'p', date: '2026-12-06' })
+  assert.match(markdown, /- \*\*答一。\*\* 〔成立〕/)
+  assert.match(markdown, /  - \*\*答二。\*\* 〔存疑〕/)
+  assert.match(markdown, /    - \*\*答三。\*\*\n/, '没标的就不写括号')
+  assert.doesNotMatch(markdown, /答三。\*\* 〔/)
+})
+
 test('why 节点在导出里标「追问依据」，和画布发散区分开', () => {
   const nodes = [
     { id: 'a', parentId: null, turn: 1, title: '问一', summary: '答一。', brief: '' },

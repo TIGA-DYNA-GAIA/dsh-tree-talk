@@ -175,6 +175,28 @@ test('GET /events 订阅后，写树立刻推给订阅者（SSE）', async () =>
   })
 })
 
+test('POST /nodes/verdict：标成立/存疑/清空，非法值 400', async () => {
+  await withHome(async () => {
+    await writeTree({ ...emptyDoc('s-verdict'), nodes: [{ id: 't1', parentId: null, turn: 1, title: '问', summary: '答', brief: '' }] })
+
+    for (const [verdict, expected] of [['solid', 'solid'], ['shaky', 'shaky'], ['', '']]) {
+      const res = fakeResponse()
+      await handler(streamRequest(`${API_PREFIX}/nodes/verdict`, { sessionId: 's-verdict', nodeId: 't1', verdict }), res)
+      assert.equal(res.out.status, 200, `标 ${verdict || '清空'} 应该成功`)
+      assert.equal(JSON.parse(res.out.body).nodes[0].verdict, expected)
+    }
+
+    const bad = fakeResponse()
+    await handler(streamRequest(`${API_PREFIX}/nodes/verdict`, { sessionId: 's-verdict', nodeId: 't1', verdict: 'great' }), bad)
+    assert.equal(bad.out.status, 400)
+    assert.equal(JSON.parse(bad.out.body).error, 'bad-verdict')
+
+    const missing = fakeResponse()
+    await handler(streamRequest(`${API_PREFIX}/nodes/verdict`, { sessionId: 's-verdict', nodeId: 'nope', verdict: 'solid' }), missing)
+    assert.equal(missing.out.status, 404)
+  })
+})
+
 test('POST /fanout 支持 kind=why 与自定义标题（why 层）', async () => {
   await withHome(async () => {
     await writeTree({
