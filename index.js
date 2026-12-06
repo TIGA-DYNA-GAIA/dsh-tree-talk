@@ -9,6 +9,7 @@
 
 import { commitTurn, humanTextOf, nodesFromEvents, summaryOf, textOfMessage } from './lib/tree.js'
 import { readTree, writeTree } from './lib/store.js'
+import { ensureContextFp } from './lib/stale.js'
 import { makeApiHandler, API_PREFIX } from './lib/api.js'
 
 /** 硬依赖：路由要 webServer，回填要 sessions。 */
@@ -25,6 +26,17 @@ export function apply(ctx) {
   const docFor = (sessionId) => {
     if (!docs.has(sessionId)) docs.set(sessionId, readTree(sessionId))
     return docs.get(sessionId)
+  }
+
+  /**
+   * 写盘的唯一出口：先给没指纹的节点补一次基线，再原子落盘。
+   * 「答案是对着旧上游写的」这个判断全靠这一步记下的指纹。
+   */
+  const persist = async (sessionId, doc) => {
+    const next = ensureContextFp(doc)
+    docs.set(sessionId, Promise.resolve(next))
+    await writeTree(next)
+    return next
   }
 
   const enqueue = (sessionId, task) => {
@@ -51,8 +63,7 @@ export function apply(ctx) {
       const { tree } = nodesFromEvents(events)
       if (tree.nodes.length === 0) return
       const merged = { ...doc, sessionTitle: doc.sessionTitle || '', ...tree }
-      docs.set(session.id, Promise.resolve(merged))
-      await writeTree(merged)
+      await persist(session.id, merged)
       refineMissing(session, 2)
     })
   }
@@ -84,9 +95,8 @@ export function apply(ctx) {
           return
         }
         const merged = { ...doc, pendingSide: anchorId === null ? null : { anchorId, since: Date.now() } }
-        docs.set(sessionId, Promise.resolve(merged))
-        await writeTree(merged)
-        resolve(merged)
+        const saved = await persist(sessionId, merged)
+        resolve(saved)
       } catch (error) {
         reject(error)
       }
@@ -176,8 +186,7 @@ export function apply(ctx) {
         ? { ...node, aiSummary: result.summary, aiError: result.error, aiTried: true }
         : node))
       const merged = { ...doc, nodes }
-      docs.set(session.id, Promise.resolve(merged))
-      await writeTree(merged)
+      await persist(session.id, merged)
     })
     summarize(session, question, answer)
       .then((result) => finish(result), (error) => finish({ summary: '', error: String(error?.message ?? error).slice(0, 80) }))
@@ -257,8 +266,7 @@ export function apply(ctx) {
       })
       // 旁支问完自动回主干：焦点回到主干游标，待挂状态清空
       const merged = { ...doc, ...tree, pendingSide: null, focus: tree.trunkCursor }
-      docs.set(sessionId, Promise.resolve(merged))
-      await writeTree(merged)
+      await persist(sessionId, merged)
       refineNode(session, `t${turn}`, current.text, current.answer)
     })
   })

@@ -132,6 +132,21 @@ window.__ModuleLoader__.load({
       edgeSide: { stroke: 'var(--dsw-alias-state-warn-primary, #d9a441)', strokeWidth: 1.6, strokeDasharray: '4 4', opacity: 0.9 },
       /** 虚线连线 = 只引用一句，不进入完整上下文。 */
       edgeQuote: { strokeDasharray: '2 5', strokeWidth: 1.2, opacity: 0.55 },
+      /** 上下文已经变了：右上角一个小橙点，不打扰但看得见。 */
+      staleDot: {
+        position: 'absolute',
+        top: 5,
+        right: 5,
+        width: 6,
+        height: 6,
+        borderRadius: '50%',
+        background: 'var(--dsw-alias-state-warn-primary, #d9a441)',
+      },
+      staleNote: {
+        fontSize: 11,
+        color: 'var(--dsw-alias-state-warn-primary, #b8860b)',
+        margin: '2px 0 4px',
+      },
       node: {
         position: 'absolute',
         display: 'flex',
@@ -843,6 +858,12 @@ window.__ModuleLoader__.load({
                       },
                     }, collapsed.has(item.node.id) ? '+' : '–')
                     : null,
+                  item.node.stale === true
+                    ? h('span', {
+                      style: styles.staleDot,
+                      title: '上下文已变：这条答案是对着旧上游写的',
+                    })
+                    : null,
                 )),
                 hoverNode === null
                   ? null
@@ -915,6 +936,10 @@ window.__ModuleLoader__.load({
               )
               : null,
             h('div', { style: { opacity: 0.5, fontSize: 11 } }, `第 ${selectedNode.turn} 问`),
+            selectedNode.stale === true
+              ? h('div', { style: styles.staleNote },
+                '⚠ 上下文已变：这条答案是对着旧上游写的，点「👁 上下文」看现在会发什么')
+              : null,
             turnError !== null
               ? errorRow(turnError, () => pick(selectedNode))
               : turn === null

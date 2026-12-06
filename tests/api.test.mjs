@@ -111,6 +111,30 @@ test('POST /edges 保存连线状态；不认识的形态一律 400', async () =
   })
 })
 
+test('改了连线之后，GET 会话会带上 stale 标记', async () => {
+  await withHome(async () => {
+    const { upstreamFingerprint } = await import('../lib/stale.js')
+    const doc = {
+      ...emptyDoc('s-stale'),
+      nodes: [
+        { id: 't1', parentId: null, title: '根', summary: '根结论' },
+        { id: 't2', parentId: 't1', title: '第二', summary: '第二结论' },
+      ],
+    }
+    await writeTree({ ...doc, nodes: doc.nodes.map((node) => ({ ...node, contextFp: upstreamFingerprint(doc, node.id) })) })
+
+    const edges = fakeResponse()
+    await handler(streamRequest(`${API_PREFIX}/edges`, { sessionId: 's-stale', edgeKinds: { 't1->t2': 'dashed' } }), edges)
+    assert.equal(edges.out.status, 200)
+
+    const read = fakeResponse()
+    await handler({ method: 'GET', url: `${API_PREFIX}/session/s-stale` }, read)
+    const body = JSON.parse(read.out.body)
+    assert.equal(body.nodes.find((node) => node.id === 't2').stale, true)
+    assert.equal(body.nodes.find((node) => node.id === 't1').stale, undefined)
+  })
+})
+
 test('会话 id 里带斜杠也能读（完整 id 的 %2F）', async () => {
   await withHome(async () => {
     const id = '--D-OneDrive-ws--/session-abc'
