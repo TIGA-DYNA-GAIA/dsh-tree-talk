@@ -16,7 +16,7 @@ window.__ModuleLoader__.load({
     const TAB_ID = 'dsh-tree-talk'
 
     const NODE_W = 206
-    const NODE_H = 38
+    const NODE_H = 48
     const GAP_Y = 10
     const INDENT = 42
     const ANCHOR = 17
@@ -53,8 +53,8 @@ window.__ModuleLoader__.load({
         margin: '0 10px 6px',
         padding: '5px 8px',
         borderRadius: 8,
-        background: 'var(--dsw-warning-soft, rgba(217,164,65,.14))',
-        border: '1px solid var(--dsw-warning, #d9a441)',
+        background: 'var(--tt-warn-soft, rgba(217,164,65,.14))',
+        border: '1px solid var(--dsw-alias-state-warn-primary, #d9a441)',
         fontSize: 11.5,
       },
       sideText: { flex: '1 1 auto', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
@@ -70,8 +70,8 @@ window.__ModuleLoader__.load({
       },
       armBtn: {
         flex: '0 0 auto',
-        background: 'var(--dsw-warning-soft, rgba(217,164,65,.14))',
-        border: '1px solid var(--dsw-warning, #d9a441)',
+        background: 'var(--tt-warn-soft, rgba(217,164,65,.14))',
+        border: '1px solid var(--dsw-alias-state-warn-primary, #d9a441)',
         color: 'inherit',
         borderRadius: 8,
         padding: '3px 8px',
@@ -81,12 +81,12 @@ window.__ModuleLoader__.load({
       inner: { position: 'relative' },
       edge: {
         fill: 'none',
-        stroke: 'var(--dsw-accent, #7c8cf8)',
+        stroke: 'var(--dsw-alias-brand-primary, #7c8cf8)',
         strokeWidth: 2,
         strokeLinecap: 'round',
         opacity: 0.5,
       },
-      edgeSide: { stroke: 'var(--dsw-warning, #d9a441)', strokeDasharray: '4 4', opacity: 0.65 },
+      edgeSide: { stroke: 'var(--dsw-alias-state-warn-primary, #d9a441)', strokeDasharray: '4 4', opacity: 0.65 },
       node: {
         position: 'absolute',
         display: 'flex',
@@ -98,27 +98,55 @@ window.__ModuleLoader__.load({
         borderRadius: 17,
         boxSizing: 'border-box',
         cursor: 'pointer',
-        background: 'var(--dsw-surface-raised, rgba(127,127,127,.09))',
-        border: '1px solid var(--dsw-border-subtle, rgba(127,127,127,.25))',
+        background: 'var(--dsw-alias-bg-layer-1, rgba(127,127,127,.09))',
+        border: '1px solid var(--dsw-alias-border-l1, rgba(127,127,127,.25))',
         transition: 'border-color .12s ease, background .12s ease',
       },
       nodeActive: {
-        borderColor: 'var(--dsw-accent, #7c8cf8)',
-        background: 'var(--dsw-surface-active, rgba(124,140,248,.14))',
+        borderColor: 'var(--dsw-alias-brand-primary, #7c8cf8)',
+        background: 'var(--dsw-alias-bg-layer-2, rgba(124,140,248,.14))',
       },
-      nodeSide: { borderStyle: 'dashed' },
+      nodeSide: {
+        borderColor: 'var(--dsw-alias-state-warn-primary, #d9a441)',
+        borderStyle: 'solid',
+        background: 'var(--tt-warn-soft, rgba(217,164,65,.12))',
+        boxShadow: 'inset 3px 0 0 var(--dsw-alias-state-warn-primary, #d9a441)',
+      },
+      nodeHover: {
+        borderColor: 'var(--dsw-alias-brand-primary, #7c8cf8)',
+        background: 'var(--dsw-alias-bg-layer-2, rgba(124,140,248,.12))',
+      },
       emoji: { flex: '0 0 auto', fontSize: 13, lineHeight: 1 },
       label: {
         flex: '1 1 auto',
         overflow: 'hidden',
-        display: '-webkit-box',
-        WebkitLineClamp: 2,
-        WebkitBoxOrient: 'vertical',
-        whiteSpace: 'normal',
-        wordBreak: 'break-word',
-        fontSize: 12,
-        lineHeight: 1.28,
+        textOverflow: 'ellipsis',
+        whiteSpace: 'nowrap',
+        fontSize: 12.5,
         opacity: 0.92,
+      },
+      lines: {
+        flex: '1 1 auto',
+        minWidth: 0,
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 1,
+        overflow: 'hidden',
+      },
+      question: {
+        fontSize: 11,
+        lineHeight: 1.3,
+        opacity: 0.55,
+        overflow: 'hidden',
+        textOverflow: 'ellipsis',
+        whiteSpace: 'nowrap',
+      },
+      answer: {
+        fontSize: 12.5,
+        lineHeight: 1.3,
+        overflow: 'hidden',
+        textOverflow: 'ellipsis',
+        whiteSpace: 'nowrap',
       },
       toggle: {
         flex: '0 0 auto',
@@ -132,7 +160,7 @@ window.__ModuleLoader__.load({
         flex: '0 0 auto',
         maxHeight: '42%',
         overflowY: 'auto',
-        borderTop: '1px solid var(--dsw-border-subtle, rgba(127,127,127,.22))',
+        borderTop: '1px solid var(--dsw-alias-border-l1, rgba(127,127,127,.22))',
         padding: '8px 10px',
       },
       qLabel: { fontSize: 11, opacity: 0.5, marginTop: 6 },
@@ -140,14 +168,14 @@ window.__ModuleLoader__.load({
         marginTop: 2,
         padding: '6px 8px',
         borderRadius: 8,
-        background: 'var(--dsw-surface-raised, rgba(127,127,127,.09))',
+        background: 'var(--dsw-alias-bg-layer-1, rgba(127,127,127,.09))',
         whiteSpace: 'pre-wrap',
         wordBreak: 'break-word',
         maxHeight: 150,
         overflowY: 'auto',
       },
       muted: { opacity: 0.55, padding: 10 },
-      err: { color: 'var(--dsw-danger, #c0392b)', padding: 10 },
+      err: { color: 'var(--dsw-alias-state-error-primary, #c0392b)', padding: 10 },
     }
 
     const EMOJI = { root: '🌱', main: '🌿', side: '🍃', followUp: '🔎' }
@@ -156,6 +184,13 @@ window.__ModuleLoader__.load({
       if (node.kind === 'side') return EMOJI.side
       if (node.kind === 'follow-up') return EMOJI.followUp
       return EMOJI.main
+    }
+
+    /** 泡泡上只留最干练的一小截，全量留给悬停卡片。 */
+    const shortOf = (text, limit = 14) => {
+      const clean = String(text ?? '').replace(/\s+/g, ' ').trim()
+      if (clean === '') return '（空）'
+      return clean.length > limit ? `${clean.slice(0, limit)}…` : clean
     }
 
     /**
@@ -235,6 +270,13 @@ window.__ModuleLoader__.load({
       const [selected, setSelected] = useState(null)
       const [turn, setTurn] = useState(null)
       const [turnError, setTurnError] = useState(null)
+      const [hoverId, setHoverId] = useState(null)
+      const [hoverTurn, setHoverTurn] = useState(null)
+      const [hoverClosing, setHoverClosing] = useState(false)
+      const [cardIn, setCardIn] = useState(false)
+      const hoverTimer = useRef(null)
+      const closeTimer = useRef(null)
+      const hoverCache = useRef(new Map())
       const scrollRef = useRef(null)
       const lastNodeRef = useRef(null)
 
@@ -308,8 +350,56 @@ window.__ModuleLoader__.load({
       }, [sessionId])
 
       const selectedNode = selected === null ? null : (doc?.nodes ?? []).find((node) => node.id === selected) ?? null
+      const hoverNode = hoverId === null ? null : (doc?.nodes ?? []).find((node) => node.id === hoverId) ?? null
       const pending = doc?.pendingSide ?? null
       const anchorNode = pending === null ? null : (doc?.nodes ?? []).find((node) => node.id === pending.anchorId) ?? null
+
+      const openHover = useCallback((node) => {
+        if (closeTimer.current !== null) { clearTimeout(closeTimer.current); closeTimer.current = null }
+        if (hoverTimer.current !== null) clearTimeout(hoverTimer.current)
+        setHoverClosing(false)
+        hoverTimer.current = setTimeout(() => {
+          hoverTimer.current = null
+          setHoverId(node.id)
+          const cached = hoverCache.current.get(node.turn)
+          if (cached !== undefined) {
+            setHoverTurn(cached)
+            return
+          }
+          fetch(`${API}turn/${encodeURIComponent(sessionId)}/${node.turn}`, { credentials: 'same-origin' })
+            .then((response) => (response.ok ? response.json() : null))
+            .then((data) => {
+              if (data !== null) {
+                hoverCache.current.set(node.turn, data)
+                setHoverTurn(data)
+              }
+            })
+            .catch(() => {})
+        }, 380)
+      }, [sessionId])
+
+      const closeHover = useCallback(() => {
+        if (hoverTimer.current !== null) { clearTimeout(hoverTimer.current); hoverTimer.current = null }
+        if (closeTimer.current !== null) clearTimeout(closeTimer.current)
+        setHoverClosing(true)
+        closeTimer.current = setTimeout(() => {
+          setHoverId(null)
+          setHoverTurn(null)
+          setHoverClosing(false)
+          closeTimer.current = null
+        }, 150)
+      }, [])
+
+      useEffect(() => () => {
+        if (hoverTimer.current !== null) clearTimeout(hoverTimer.current)
+        if (closeTimer.current !== null) clearTimeout(closeTimer.current)
+      }, [])
+
+      useEffect(() => {
+        if (hoverId === null) { setCardIn(false); return undefined }
+        const raf = requestAnimationFrame(() => setCardIn(true))
+        return () => cancelAnimationFrame(raf)
+      }, [hoverId])
 
       const armSide = useCallback(async (anchorId) => {
         try {
@@ -344,6 +434,15 @@ window.__ModuleLoader__.load({
       return h(
         'div',
         { style: styles.wrap },
+        h('style', null, [
+          '.tt-hover{position:absolute;z-index:30;width:250px;padding:10px 12px;border-radius:12px;',
+          'background:var(--dsw-alias-bg-overlay,#ffffff);border:1px solid var(--dsw-alias-border-l2,rgba(127,127,127,.3));',
+          'box-shadow:0 16px 40px rgba(0,0,0,.22);opacity:0;transform:translateY(8px) scale(.96);',
+          'transition:opacity .16s ease,transform .2s cubic-bezier(.2,.9,.25,1);pointer-events:none;}',
+          '.tt-hover-in{opacity:1;transform:none;pointer-events:auto;}',
+          '.tt-hover-q{font-weight:600;font-size:12px;margin-bottom:5px;line-height:1.4;color:var(--dsw-alias-label-primary,inherit);}',
+          '.tt-hover-a{font-size:11.5px;line-height:1.55;color:var(--dsw-alias-label-secondary,inherit);max-height:150px;overflow:hidden;white-space:pre-wrap;}',
+        ].join('')),
         h(
           'div',
           { style: styles.head },
@@ -389,12 +488,20 @@ window.__ModuleLoader__.load({
                       top: item.y,
                       ...(item.node.kind === 'side' ? styles.nodeSide : {}),
                       ...(selected === item.node.id ? styles.nodeActive : {}),
+                      ...(hoverId === item.node.id ? styles.nodeHover : {}),
                     },
                     title: item.node.title,
                     onClick: () => pick(item.node),
+                    onMouseEnter: () => openHover(item.node),
+                    onMouseLeave: closeHover,
                   },
                   h('span', { style: styles.emoji }, emojiOf(item.node)),
-                  h('span', { style: styles.label }, item.node.summary || item.node.title),
+                  h(
+                    'span',
+                    { style: styles.lines },
+                    h('span', { style: styles.question }, shortOf(item.node.title, 16)),
+                    h('span', { style: styles.answer }, shortOf(item.node.summary || '…', 16)),
+                  ),
                   item.childCount > 0
                     ? h('span', {
                       style: styles.toggle,
@@ -405,6 +512,19 @@ window.__ModuleLoader__.load({
                     }, collapsed.has(item.node.id) ? '+' : '–')
                     : null,
                 )),
+                hoverNode === null
+                  ? null
+                  : h(
+                    'div',
+                    {
+                      className: `tt-hover${cardIn && !hoverClosing ? ' tt-hover-in' : ''}`,
+                      style: { left: 8, top: Math.max(0, (graph.placed.find((item) => item.node.id === hoverNode.id)?.y ?? 0) + NODE_H + 8) },
+                      onMouseEnter: () => { if (closeTimer.current !== null) { clearTimeout(closeTimer.current); closeTimer.current = null } },
+                      onMouseLeave: closeHover,
+                    },
+                    h('div', { className: 'tt-hover-q' }, hoverNode.title),
+                    h('div', { className: 'tt-hover-a' }, hoverTurn === null ? '读取原文…' : (hoverTurn.answer || '（空）')),
+                  ),
               ),
             ),
         selectedNode === null

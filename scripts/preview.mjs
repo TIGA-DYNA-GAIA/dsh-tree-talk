@@ -42,16 +42,20 @@ const html = `<!doctype html>
 <html lang="zh"><head><meta charset="utf-8">
 <style>
   :root {
-    --dsw-surface-raised: #23232a;
-    --dsw-border-subtle: #383842;
-    --dsw-accent: #7c8cf8;
-    --dsw-surface-active: #2b2c3d;
-    --dsw-warning: #d9a441;
-    --dsw-danger: #e06c6c;
+    --dsw-alias-bg-base: #ffffff;
+    --dsw-alias-bg-layer-1: #f6f6f9;
+    --dsw-alias-bg-layer-2: #ececf2;
+    --dsw-alias-bg-overlay: #ffffff;
+    --dsw-alias-border-l1: #e3e3ea;
+    --dsw-alias-border-l2: #cfcfd9;
+    --dsw-alias-brand-primary: #3b6fe0;
+    --dsw-alias-label-primary: #1b1b20;
+    --dsw-alias-label-secondary: #6a6a75;
+    --dsw-alias-state-warn-primary: #b57a12;
   }
   html, body { margin: 0; height: 100%; }
-  body { background: #17171c; color: #e8e8ee; font: 13px/1.5 "Segoe UI", "Microsoft YaHei", sans-serif; display: flex; justify-content: center; padding: 24px; box-sizing: border-box; }
-  .frame { width: 380px; height: 620px; background: #1c1c22; border: 1px solid #2c2c34; border-radius: 14px; overflow: hidden; box-shadow: 0 18px 50px rgba(0,0,0,.45); }
+  body { background: #ffffff; color: #1b1b20; font: 13px/1.5 "Segoe UI", "Microsoft YaHei", sans-serif; display: flex; justify-content: center; padding: 24px; box-sizing: border-box; }
+  .frame { width: 380px; height: 660px; background: #fbfbfd; border: 1px solid #e3e3ea; border-radius: 14px; overflow: hidden; box-shadow: 0 18px 50px rgba(0,0,0,.12); }
   .frame > div { height: 100%; }
 </style></head>
 <body><div class="frame">${body}</div></body></html>`
