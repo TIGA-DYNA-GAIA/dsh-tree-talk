@@ -701,15 +701,25 @@ window.__ModuleLoader__.load({
 
     function TreePanel(props) {
       const sessionId = props?.sessionId ?? props?.session?.id
-      /** 会话列表（标准 prop）：用来在树页里翻别的会话 —— Session Atlas 的第一小步。 */
-      const listHook = props?.useSessions
-      const sessionList = typeof listHook === 'function' ? listHook((state) => state) : null
+      /** 会话列表（由 Host 的 /sessions 提供）：用来在树页里翻别的会话。 */
+      const [sessions, setSessions] = useState([])
       /** 正在查看哪个会话；null = 就是当前会话。 */
       const [viewId, setViewId] = useState(null)
       const viewing = viewId !== null && viewId !== sessionId ? viewId : sessionId
       const readOnly = viewing !== sessionId
+
       const seeded = props?.initialDoc ?? null
       const [doc, setDoc] = useState(seeded)
+
+      /** 会话列表：拉一次就够（树长出新节点时会重拉，见依赖） */
+      useEffect(() => {
+        let alive = true
+        fetch(`${API_ROOT}/sessions`, { credentials: 'same-origin' })
+          .then((response) => (response.ok ? response.json() : null))
+          .then((data) => { if (alive && Array.isArray(data?.sessions)) setSessions(data.sessions) })
+          .catch(() => {})
+        return () => { alive = false }
+      }, [doc?.nodes?.length, viewing])
       const [error, setError] = useState(null)
       const [collapsed, setCollapsed] = useState(() => new Set())
       const [selected, setSelected] = useState(null)
@@ -1569,7 +1579,7 @@ window.__ModuleLoader__.load({
             : null,
           h('button', { style: styles.iconBtn, onClick: openExporter, title: '把选中的泡泡整理成一篇笔记写进 Obsidian 库' }, '⤓'),
           h('button', { style: styles.iconBtn, onClick: () => { setDoc(null); setError(null); load(() => true) }, title: '刷新' }, '⟳'),
-          Array.isArray(sessionList?.ids) && sessionList.ids.length > 1
+          sessions.length > 1
             ? h('select', {
               value: viewing ?? '',
               style: styles.sessionPicker,
@@ -1580,10 +1590,10 @@ window.__ModuleLoader__.load({
                 setDoc(null)
                 setSelected(null)
               },
-            }, sessionList.ids.map((id) => h(
+            }, sessions.map((item) => h(
               'option',
-              { key: id, value: id },
-              `${id === sessionId ? '当前：' : ''}${sessionList.byId?.[id]?.displayTitle ?? sessionList.byId?.[id]?.title ?? id.slice(-8)}`,
+              { key: item.sessionId, value: item.sessionId },
+              `${item.sessionId === sessionId ? '当前：' : ''}${(item.title || item.sessionId.slice(-8)).slice(0, 18)}（${item.nodeCount}）`,
             )))
             : null,
           h('span', { style: styles.toolbarGap }),

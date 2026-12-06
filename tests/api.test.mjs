@@ -224,6 +224,32 @@ test('POST /nodes/regenerate：画布节点原地重写、旧答案留档、会�
   })
 })
 
+test('GET /sessions 列出磁盘上的树（含节点数、画布节点数、是否在线）', async () => {
+  await withHome(async () => {
+    await writeTree({ ...emptyDoc('session-a'), nodes: [{ id: 't1', parentId: null, turn: 1, title: '第一句问话', summary: '答', brief: '' }] })
+    await writeTree({
+      ...emptyDoc('session-b'),
+      nodes: [
+        { id: 't1', parentId: null, turn: 1, title: 'B 的问', summary: '答', brief: '' },
+        { id: 'f1', parentId: 't1', turn: null, kind: 'fanout', title: '画布', summary: '画布答', brief: '' },
+      ],
+    })
+    const live = makeApiHandler({ getSession: (id) => (id === 'session-b' ? { id } : undefined) })
+    const res = fakeResponse()
+    await live({ method: 'GET', url: `${API_PREFIX}/sessions`, headers: {} }, res)
+    assert.equal(res.out.status, 200)
+    const body = JSON.parse(res.out.body)
+    assert.equal(body.total, 2)
+    const b = body.sessions.find((item) => item.sessionId === 'session-b')
+    assert.equal(b.nodeCount, 2)
+    assert.equal(b.canvasCount, 1)
+    assert.equal(b.live, true)
+    const a = body.sessions.find((item) => item.sessionId === 'session-a')
+    assert.equal(a.live, false, '不在线就是 false')
+    assert.equal(a.title, '第一句问话', '没有会话标题时退回第一个泡泡的标题')
+  })
+})
+
 test('POST /nodes：画布节点可删（并清掉对它的引用），会话回合只能藏', async () => {
   await withHome(async () => {
     await writeTree({
