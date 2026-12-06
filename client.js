@@ -992,6 +992,7 @@ window.__ModuleLoader__.load({
             tags: Array.isArray(options.tags) ? options.tags : undefined,
             mode: options.mode === 'append' ? 'append' : 'new',
             targetFile: options.targetFile ?? '',
+            scope: options.scope === 'node' ? 'node' : 'subtree',
             dryRun: options.dryRun !== false,
           }),
         })
@@ -1026,6 +1027,7 @@ window.__ModuleLoader__.load({
             tags: [],
             files,
             mode: 'new',
+            scope: 'subtree',
             targetFile: files.length > 0 ? `${category}/${files[0]}` : '',
             preview,
             error: null,
@@ -1053,6 +1055,7 @@ window.__ModuleLoader__.load({
             title: merged.title,
             tags: merged.tags,
             mode: merged.mode,
+            scope: merged.scope,
             targetFile: merged.targetFile,
             dryRun: true,
           })
@@ -1095,7 +1098,7 @@ window.__ModuleLoader__.load({
       const commitExport = useCallback(async () => {
         if (exporter === null) return
         try {
-          const result = await runExport({ axis: exporter.axis, category: exporter.category, title: exporter.title, tags: exporter.tags, mode: exporter.mode, targetFile: exporter.targetFile, dryRun: false })
+          const result = await runExport({ axis: exporter.axis, category: exporter.category, title: exporter.title, tags: exporter.tags, mode: exporter.mode, targetFile: exporter.targetFile, scope: exporter.scope, dryRun: false })
           setExporter({ ...exporter, preview: result, error: null })
           setNotice(`已写进库：${result.relPath}`)
         } catch (failure) {
@@ -1300,6 +1303,14 @@ window.__ModuleLoader__.load({
                 ? (exporter.meta.topics ?? [])
                 : [...(exporter.meta.topics ?? []), exporter.category]
               ).map((name) => h('option', { key: name, value: name }, name))),
+              h('select', {
+                value: exporter.scope ?? 'subtree',
+                style: styles.exportInput,
+                onChange: (event) => applyExporter({ scope: event.target.value }),
+              }, [
+                h('option', { key: 'subtree', value: 'subtree' }, '连后代一起'),
+                h('option', { key: 'node', value: 'node' }, '只导这一个'),
+              ]),
               h('select', {
                 value: exporter.mode ?? 'new',
                 style: styles.exportInput,

@@ -175,6 +175,51 @@ test('GET /events 订阅后，写树立刻推给订阅者（SSE）', async () =>
   })
 })
 
+test('POST /export 的 scope：默认带后代，scope=node 只要选中的那几个', async () => {
+  await withHome(async (home) => {
+    const vault = join(home, 'vault')
+    await mkdir(join(vault, '日常学习有感', '杂乱但是很有趣的知识？', '电源设计'), { recursive: true })
+    const previousVault = process.env.TREE_TALK_VAULT
+    process.env.TREE_TALK_VAULT = vault
+    try {
+      await writeTree({
+        ...emptyDoc('s-scope'),
+        nodes: [
+          { id: 't1', parentId: null, title: '根', summary: '根结论', brief: '' },
+          { id: 't2', parentId: 't1', title: '中', summary: '中结论', brief: '' },
+          { id: 't3', parentId: 't2', title: '叶', summary: '叶结论', brief: '' },
+        ],
+      })
+
+      const withDescendants = fakeResponse()
+      await handler(streamRequest(`${API_PREFIX}/export`, {
+        sessionId: 's-scope',
+        nodeIds: ['t2'],
+        axis: 'topic',
+        category: '电源设计',
+        dryRun: true,
+      }), withDescendants)
+      assert.equal(JSON.parse(withDescendants.out.body).nodeCount, 2, '默认带上 t3')
+
+      const onlyOne = fakeResponse()
+      await handler(streamRequest(`${API_PREFIX}/export`, {
+        sessionId: 's-scope',
+        nodeIds: ['t2'],
+        scope: 'node',
+        axis: 'topic',
+        category: '电源设计',
+        dryRun: true,
+      }), onlyOne)
+      const body = JSON.parse(onlyOne.out.body)
+      assert.equal(body.nodeCount, 1, 'scope=node 时只有 t2')
+      assert.doesNotMatch(body.markdown, /叶结论/, '后代不该出现在笔记里')
+    } finally {
+      if (previousVault === undefined) delete process.env.TREE_TALK_VAULT
+      else process.env.TREE_TALK_VAULT = previousVault
+    }
+  })
+})
+
 test('POST /export：dryRun 只出预览，dryRun:false 才落盘', async () => {
   await withHome(async (home) => {
     const vault = join(home, 'vault')
